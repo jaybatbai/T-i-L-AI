@@ -1,4 +1,4 @@
-// Kiểm tra kho nhân vật trong data.js: trùng lặp giữa các gói, tên trùng gốc, lỗi định dạng.
+// Kiểm tra kho nhân vật trong data.js: trùng lặp giữa các gói, tên trùng gốc, lỗi định dạng, chia mức độ.
 // Chạy: node scripts/check-characters.js
 const fs = require('fs');
 const path = require('path');
@@ -9,6 +9,9 @@ const sandbox = { window: {} };
 vm.runInNewContext(source, sandbox);
 const themes = sandbox.window.PRESET_THEMES;
 const defaults = sandbox.window.DEFAULT_PRESET_KEYS || [];
+const levels = sandbox.window.DIFFICULTY_LEVELS || [];
+const defaultLevels = sandbox.window.DEFAULT_DIFFICULTY_KEYS || [];
+const levelTotals = Object.fromEntries(levels.map(l => [l.key, 0]));
 
 // Ảnh nhân vật (images.js, tự sinh bởi scripts/build-images.js)
 const imagesPath = path.join(__dirname, '..', 'images.js');
@@ -44,10 +47,19 @@ for (const [key, theme] of Object.entries(themes)) {
     problems.push(`Gói ${key}: danh sách trống`);
     continue;
   }
+  // Mỗi gói chia tên làm các mức trong DIFFICULTY_LEVELS; list là cả các mức nối lại
+  const byLevel = levels.map(l => theme[l.key]);
+  if (byLevel.some(arr => !Array.isArray(arr))) {
+    problems.push(`Gói ${key}: thiếu mảng ${levels.filter(l => !Array.isArray(theme[l.key])).map(l => l.key).join(', ')}`);
+  } else {
+    if (JSON.stringify(byLevel.flat()) !== JSON.stringify(theme.list)) problems.push(`Gói ${key}: list không bằng các mức nối lại`);
+    levels.forEach(l => { levelTotals[l.key] += theme[l.key].length; });
+  }
   const withImage = images ? theme.list.filter(n => images[n]).length : 0;
   totalWithImage += withImage;
   const imageCol = images ? `  ${String(withImage).padStart(3)} ảnh` : '';
-  console.log(`${key.padEnd(14)} ${String(theme.list.length).padStart(4)}${imageCol}  ${theme.name}`);
+  const levelCol = levels.map(l => String((theme[l.key] || []).length).padStart(3)).join(' / ');
+  console.log(`${key.padEnd(14)} ${String(theme.list.length).padStart(4)}${imageCol}  ${levelCol}  ${theme.name}`);
   total += theme.list.length;
 
   for (const name of theme.list) {
@@ -85,6 +97,11 @@ for (const entries of seenBase.values()) {
 for (const key of defaults) {
   if (!themes[key]) problems.push(`DEFAULT_PRESET_KEYS chứa gói không tồn tại: ${key}`);
 }
+if (!levels.length) problems.push('Thiếu DIFFICULTY_LEVELS');
+if (!defaultLevels.length) problems.push('DEFAULT_DIFFICULTY_KEYS trống');
+for (const key of defaultLevels) {
+  if (!levels.some(l => l.key === key)) problems.push(`DEFAULT_DIFFICULTY_KEYS chứa mức không tồn tại: ${key}`);
+}
 
 if (images) {
   for (const [name, entry] of Object.entries(images)) {
@@ -98,7 +115,8 @@ if (images) {
 }
 
 const imageTotal = images ? `  ${String(totalWithImage).padStart(3)} ảnh` : '';
-console.log(`${'TỔNG'.padEnd(14)} ${String(total).padStart(4)}${imageTotal}  (${Object.keys(themes).length} gói)`);
+const levelTotal = levels.map(l => String(levelTotals[l.key]).padStart(3)).join(' / ');
+console.log(`${'TỔNG'.padEnd(14)} ${String(total).padStart(4)}${imageTotal}  ${levelTotal}  (${Object.keys(themes).length} gói; cột mức: ${levels.map(l => l.name).join(' / ')})`);
 
 if (problems.length) {
   console.error(`\n${problems.length} vấn đề:`);

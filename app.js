@@ -748,20 +748,48 @@ const STORAGE_KEY_CUSTOM_IMAGES = 'whoami_custom_character_images_v1';
 const STORAGE_KEY_SHEET_THEMES = 'whoami_sheet_themes_v4';
 const STORAGE_KEY_NOTEPAD = 'whoami_private_notepad_content';
 const STORAGE_KEY_CATALOG_VERSION = 'whoami_catalog_version';
+const STORAGE_KEY_DIFFICULTY = 'whoami_difficulty_levels_v1';
 const CATALOG_VERSION = '2';
 
 // Gói mặc định khai báo trong data.js
 function defaultPresetKeys() {
   return [...(window.DEFAULT_PRESET_KEYS || ['SHOWBIZ'])];
 }
+
+// Mức độ (Dễ / Trung bình / Khó) khai báo trong data.js. Mỗi gói có sẵn chia tên theo các mức đó;
+// gói Sheet và tên tự thêm không chia mức nên luôn được dùng.
+function difficultyLevels() {
+  return Array.isArray(window.DIFFICULTY_LEVELS) ? window.DIFFICULTY_LEVELS : [];
+}
+function defaultDifficultyKeys() {
+  const keys = difficultyLevels().map(l => l.key);
+  const wanted = Array.isArray(window.DEFAULT_DIFFICULTY_KEYS) ? window.DEFAULT_DIFFICULTY_KEYS : keys;
+  const valid = keys.filter(k => wanted.includes(k));
+  return valid.length ? valid : keys;
+}
+// Tên của một gói có sẵn ở các mức đang chọn (gói không chia mức thì lấy cả danh sách)
+function presetNamesAtSelectedLevels(theme) {
+  const levels = difficultyLevels();
+  if (!levels.length || !levels.every(l => Array.isArray(theme[l.key]))) return theme.list || [];
+  return levels.filter(l => selectedDifficultyKeys.includes(l.key)).flatMap(l => theme[l.key]);
+}
+function difficultyLabel() {
+  const levels = difficultyLevels();
+  const chosen = levels.filter(l => selectedDifficultyKeys.includes(l.key));
+  if (!chosen.length) return '';
+  if (chosen.length === levels.length) return '🎚️ Mọi mức';
+  return '🎚️ ' + chosen.map(l => (chosen.length > 1 ? l.short : l.name)).join(' + ');
+}
 const SESSION_STORAGE_KEY = 'whoami_active_session_v8';
 
 let selectedPresetKeys = defaultPresetKeys();
+let selectedDifficultyKeys = defaultDifficultyKeys();
 let customCharacters = [];
 let customImages = {}; // tên đã chuẩn hoá -> link ảnh chủ phòng tự gắn
 let sheetThemes = {};
 let currentCharacterPool = [];
 let currentThemeName = 'Sao Việt';
+let currentDifficultyLabel = ''; // trống khi không dùng gói có sẵn nào
 let searchQuery = '';
 
 let hostTimerEnabled = true;
@@ -851,6 +879,15 @@ function loadCharacterPool() {
     }
   }
 
+  const savedDifficulty = localStorage.getItem(STORAGE_KEY_DIFFICULTY);
+  if (savedDifficulty) {
+    try {
+      const parsed = JSON.parse(savedDifficulty);
+      const valid = Array.isArray(parsed) ? difficultyLevels().map(l => l.key).filter(k => parsed.includes(k)) : [];
+      if (valid.length) selectedDifficultyKeys = valid;
+    } catch (e) {}
+  }
+
   // Bản danh mục 2 tách gói "Showbiz" cũ (gồm cả sao quốc tế) thành Sao Việt / Sao Âu Mỹ / Sao Châu Á:
   // ai đang chọn Showbiz thì được chọn thêm 2 gói mới để giữ nguyên các nhân vật cũ.
   if (localStorage.getItem(STORAGE_KEY_CATALOG_VERSION) !== CATALOG_VERSION) {
@@ -879,7 +916,7 @@ function rebuildCharacterPool() {
 
   selectedPresetKeys.forEach(key => {
     if (window.PRESET_THEMES && window.PRESET_THEMES[key]) {
-      combined.push(...window.PRESET_THEMES[key].list);
+      combined.push(...presetNamesAtSelectedLevels(window.PRESET_THEMES[key]));
     } else if (sheetThemes && sheetThemes[key]) {
       combined.push(...sheetThemes[key].list);
     }
@@ -911,11 +948,23 @@ function rebuildCharacterPool() {
     currentThemeName = `${names[0]} (+${names.length - 1})`;
   }
 
+  const usesBuiltIn = selectedPresetKeys.some(k => window.PRESET_THEMES && window.PRESET_THEMES[k]);
+  currentDifficultyLabel = usesBuiltIn ? difficultyLabel() : '';
+
   saveCharacterPool();
+
+  // Đang làm chủ phòng: cho mọi người thấy chủ đề / mức độ mới ở sảnh
+  if (isHost && serverState &&
+      (serverState.currentThemeName !== currentThemeName || serverState.difficultyLabel !== currentDifficultyLabel)) {
+    serverState.currentThemeName = currentThemeName;
+    serverState.difficultyLabel = currentDifficultyLabel;
+    broadcastHostState();
+  }
 }
 
 function saveCharacterPool() {
   localStorage.setItem(STORAGE_KEY_PRESETS, JSON.stringify(selectedPresetKeys));
+  localStorage.setItem(STORAGE_KEY_DIFFICULTY, JSON.stringify(selectedDifficultyKeys));
   localStorage.setItem(STORAGE_KEY_CUSTOM, JSON.stringify(customCharacters));
   localStorage.setItem(STORAGE_KEY_SHEET_THEMES, JSON.stringify(sheetThemes));
   localStorage.setItem(STORAGE_KEY_CUSTOM_IMAGES, JSON.stringify(customImages));
@@ -974,11 +1023,25 @@ window.togglePresetTheme = function(presetKey) {
   sound.pop();
   rebuildCharacterPool();
   renderModalPresetButtons();
+};
 
-  if (isHost && serverState) {
-    serverState.currentThemeName = currentThemeName;
-    broadcastHostState();
+window.toggleDifficulty = function(levelKey) {
+  const levels = difficultyLevels();
+  const level = levels.find(l => l.key === levelKey);
+  if (!level) return;
+
+  if (selectedDifficultyKeys.includes(levelKey)) {
+    if (selectedDifficultyKeys.length === 1) return showToast('Cần giữ ít nhất 1 mức độ!');
+    selectedDifficultyKeys = selectedDifficultyKeys.filter(k => k !== levelKey);
+    showToast(`Bỏ mức [${level.name}]`);
+  } else {
+    selectedDifficultyKeys = levels.map(l => l.key).filter(k => k === levelKey || selectedDifficultyKeys.includes(k));
+    showToast(`Thêm mức [${level.name}]`);
   }
+
+  sound.pop();
+  rebuildCharacterPool();
+  renderModalPresetButtons();
 };
 
 window.deleteSheetTheme = function(themeId, event) {
@@ -1450,6 +1513,7 @@ function buildPublicState(full, logTail, withImages = true) {
     state: full.state,
     turnIndex: full.turnIndex,
     currentThemeName: full.currentThemeName,
+    difficultyLabel: full.difficultyLabel || '',
     timerEnabled: full.timerEnabled,
     timerDuration: full.timerDuration,
     maxQuestionsEnabled: full.maxQuestionsEnabled,
@@ -1630,6 +1694,7 @@ async function initHost(roomCode, playerName, restored = null) {
         state: 'LOBBY',
         turnIndex: 0,
         currentThemeName: currentThemeName,
+        difficultyLabel: currentDifficultyLabel,
         timerEnabled: hostTimerEnabled,
         timerDuration: hostTimerDuration,
         maxQuestionsEnabled: hostMaxQuestionsEnabled,
@@ -2781,6 +2846,14 @@ function enterLobbyUI(roomCode, amIHost) {
   }
 }
 
+// Huy hiệu mức độ ở sảnh, lấy từ trạng thái phòng (ẩn khi phòng không dùng gói có sẵn nào)
+function setDifficultyBadge(label) {
+  const badge = document.getElementById('badge-lobby-difficulty');
+  if (!badge) return;
+  badge.textContent = label || '';
+  badge.classList.toggle('hidden', !label);
+}
+
 function updateCharacterVaultUI() {
   const lobbyCharCount = document.getElementById('lobby-char-count');
   const modalTotalChars = document.getElementById('modal-total-chars');
@@ -2815,7 +2888,46 @@ function updateCharacterVaultUI() {
   }).join('');
 }
 
+const DIFFICULTY_BUTTON_STYLES = {
+  easy: 'bg-emerald-500/15 border-emerald-400 text-emerald-300 ring-1 ring-emerald-400/40 shadow-sm',
+  medium: 'bg-amber-500/15 border-amber-400 text-amber-300 ring-1 ring-amber-400/40 shadow-sm',
+  hard: 'bg-rose-500/15 border-rose-400 text-rose-300 ring-1 ring-rose-400/40 shadow-sm'
+};
+
+// Nút chọn mức độ; số tên mỗi mức tính trên các gói có sẵn đang chọn
+function renderModalDifficultyButtons() {
+  const section = document.getElementById('modal-difficulty-section');
+  const container = document.getElementById('modal-difficulty-buttons');
+  const hint = document.getElementById('modal-difficulty-hint');
+  const levels = difficultyLevels();
+  if (section) section.classList.toggle('hidden', !levels.length);
+  if (!container || !levels.length) return;
+
+  const chosenThemes = selectedPresetKeys.map(k => window.PRESET_THEMES && window.PRESET_THEMES[k]).filter(Boolean);
+  container.innerHTML = levels.map(level => {
+    const isSelected = selectedDifficultyKeys.includes(level.key);
+    const count = chosenThemes.reduce((n, t) => n + (Array.isArray(t[level.key]) ? t[level.key].length : 0), 0);
+    const style = isSelected
+      ? (DIFFICULTY_BUTTON_STYLES[level.key] || DIFFICULTY_BUTTON_STYLES.medium)
+      : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-600 hover:bg-slate-850 hover:text-slate-200';
+    return `
+      <button onclick="toggleDifficulty('${escapeHtml(level.key)}')" aria-pressed="${isSelected}" title="${escapeHtml(level.name)}: ${escapeHtml(level.hint)}" class="p-2.5 rounded-xl border text-xs font-bold transition text-left flex flex-col justify-between ${style}">
+        <div class="flex items-start justify-between w-full mb-0.5 gap-1">
+          <span class="font-black text-xs leading-snug">${escapeHtml(level.emoji || '')} ${escapeHtml(level.name)}</span>
+          <span class="text-[10px] flex-shrink-0 ${isSelected ? '' : 'text-transparent'}">✓</span>
+        </div>
+        <span class="text-[10px] ${isSelected ? 'opacity-80 font-medium' : 'text-slate-500'}">${count} tên</span>
+      </button>
+    `;
+  }).join('');
+
+  if (hint) {
+    hint.textContent = levels.map(l => `${l.name}: ${l.hint}`).join(' · ') + '. Tên tự thêm và gói Sheet luôn được dùng.';
+  }
+}
+
 function renderModalPresetButtons() {
+  renderModalDifficultyButtons();
   const modalPresetButtons = document.getElementById('modal-preset-buttons');
   if (!modalPresetButtons) return;
 
@@ -2832,7 +2944,7 @@ function renderModalPresetButtons() {
           <span class="font-black text-xs leading-snug line-clamp-2 break-words">${escapeHtml(preset.name)}</span>
           <span class="text-[10px] flex-shrink-0 ${isSelected ? 'text-amber-300' : 'text-transparent'}">✓</span>
         </div>
-        <span class="text-[10px] ${isSelected ? 'text-amber-400/80 font-medium' : 'text-slate-500'}">${preset.list.length} tên</span>
+        <span class="text-[10px] ${isSelected ? 'text-amber-400/80 font-medium' : 'text-slate-500'}">${presetNamesAtSelectedLevels(preset).length} tên</span>
       </button>
     `;
   }).join('') : '';
@@ -2963,6 +3075,7 @@ function renderGameState(data) {
   if (data.currentThemeName && badgeCurrentTheme) {
     badgeCurrentTheme.textContent = data.currentThemeName;
   }
+  setDifficultyBadge(typeof data.difficultyLabel === 'string' ? data.difficultyLabel : '');
 
   if (badgeLobbyTimer) {
     if (data.timerEnabled) {
@@ -3796,9 +3909,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (btnResetDefaultChars) {
     btnResetDefaultChars.addEventListener('click', () => {
-      if (confirm('Khôi phục các gói mặc định & xóa các gói Sheet?')) {
+      if (confirm('Khôi phục các gói và mức độ mặc định & xóa các gói Sheet?')) {
         sound.pop();
         selectedPresetKeys = defaultPresetKeys();
+        selectedDifficultyKeys = defaultDifficultyKeys();
         customCharacters = [];
         sheetThemes = {};
         searchQuery = '';
