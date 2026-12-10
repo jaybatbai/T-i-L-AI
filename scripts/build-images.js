@@ -43,7 +43,7 @@ const OVERRIDES = {
   'Min': { vi: ['Min (ca sĩ Việt Nam)'], en: ['Min (Vietnamese singer)'] }, // "Min (ca sĩ)" dẫn tới ca sĩ Hàn Quốc
   'Đen Vâu': { vi: ['Đen Vâu', 'Đen (rapper)'] },
   'Erik': { vi: ['Erik (ca sĩ)'], en: ['Erik (singer)'] },
-  'Isaac': { vi: ['Isaac (ca sĩ)'], en: [] },
+  'Isaac': { file: 'Isaac2017.png' }, // bài viết không có ảnh, ảnh lấy từ Wikidata
   'Rhyder': { vi: ['Rhyder (ca sĩ)', 'Rhyder'], en: [] },
   'Vũ. (ca sĩ)': { vi: ['Vũ. (ca sĩ)', 'Vũ (ca sĩ)'], en: [] },
   'Tóc Tiên': { vi: ['Tóc Tiên (ca sĩ)'], en: ['Tóc Tiên (singer)'] },
@@ -58,7 +58,7 @@ const OVERRIDES = {
   'Lệ Quyên': { vi: ['Lệ Quyên (ca sĩ)', 'Lệ Quyên'], en: [] },
   'Ngọc Sơn': { vi: ['Ngọc Sơn (ca sĩ)', 'Ngọc Sơn'], en: [] },
   'Tùng Dương': { vi: ['Tùng Dương (ca sĩ)', 'Tùng Dương'], en: [] },
-  'Như Quỳnh': { vi: ['Như Quỳnh (ca sĩ)', 'Như Quỳnh'], en: [] },
+  'Như Quỳnh': { file: 'Như Quỳnh.png' }, // bài viết không có ảnh, ảnh lấy từ Wikidata
   'Trường Giang': { vi: ['Trường Giang (nghệ sĩ)', 'Trường Giang (diễn viên)', 'Trường Giang (nghệ sĩ hài)'], en: [] },
   'Việt Hương': { vi: ['Việt Hương (nghệ sĩ)', 'Việt Hương'], en: [] },
   'Thu Trang': { vi: ['Thu Trang (diễn viên)', 'Thu Trang'], en: [] },
@@ -87,7 +87,7 @@ const OVERRIDES = {
   'Jimin (BTS)': { vi: ['Jimin', 'Park Ji-min (ca sĩ)'], en: ['Jimin'] },
   'Jin (BTS)': { vi: ['Jin (ca sĩ)', 'Kim Seok-jin'], en: ['Jin (singer)'] },
   'IU': { vi: ['IU (ca sĩ)', 'IU'], en: ['IU (singer)'] },
-  'PSY': { vi: ['Psy'], en: ['Psy'] },
+  'PSY': { file: 'PSY EMTV logo 27 (8198008711).jpg' }, // ảnh chân dung, chữ "logo" trong tên tập tin là phông nền MTV
   'Taeyeon (SNSD)': { vi: ['Taeyeon', 'Kim Tae-yeon'], en: ['Taeyeon'] },
   'Yoona (SNSD)': { vi: ['Yoona', 'Im Yoon-ah'], en: ['Im Yoon-ah'] },
   'Jang Wonyoung (IVE)': { vi: ['Jang Won-young', 'Jang Wonyoung'], en: ['Jang Won-young'] },
@@ -130,7 +130,7 @@ const OVERRIDES = {
   'Disaster Girl (Bé Gái Cười Bên Đám Cháy)': { vi: [], en: ['Disaster Girl'] },
   'This Is Fine (Chó Ngồi Trong Phòng Cháy)': { vi: [], en: ['This is fine'] },
   'Distracted Boyfriend (Bạn Trai Ngoái Nhìn)': { vi: [], en: ['Distracted boyfriend meme'] },
-  'Coffin Dance (Đội Khiêng Quan Tài)': { vi: [], en: ['Coffin Dance'] },
+  'Coffin Dance (Đội Khiêng Quan Tài)': { file: 'Undertakers 01.jpg' }, // ảnh Wikidata: chính đội khiêng quan tài Ghana
   'Moo Deng (Hà Mã Lùn)': { vi: ['Moo Deng'], en: ['Moo Deng'] },
   'Pedro (Gấu Mèo Xoay)': { vi: [], en: ['Pedro (meme)'] },
   'Mèo Lắc Đầu (Cat Vibing)': null,
@@ -247,7 +247,76 @@ const OVERRIDES = {
   'Cú Mèo': { vi: [], en: ['Barn owl'] },
   'Con Vẹt': { vi: [], en: ['Scarlet macaw'] },
   'Con Nhện': { vi: [], en: ['European garden spider'] },
-  'Khủng Long': { vi: [], en: ['Tyrannosaurus'] }
+  'Khủng Long': { vi: [], en: ['Tyrannosaurus'] },
+
+  // Bài viết không có ảnh tự do: ảnh tự do khác trên Commons (ảnh Wikidata, thẻ "mô tả nội dung"),
+  // với nhân vật có bản quyền thường là ảnh cosplay, tượng, mô hình hoặc ảnh quảng bá phát hành theo CC.
+  // Đã xem tay từng ảnh ở cỡ ô trong game.
+  // Meme
+  'Chill Guy': { file: 'Chill guy wood carving.jpg' },
+  'Skibidi Toilet': { file: 'Skibidi Toilet.svg' },
+  // Game
+  'Luigi': { file: 'GER Wuppertal, Obere Lichtenplatzer Straße 010.jpg' },
+  'Pac-Man': { file: 'Pac-Man gameplay (1x pixel-perfect recreation).png' },
+  'Steve (Minecraft)': { file: 'Steve? 2.png' },
+  'Scorpion (Mortal Kombat)': { file: 'Scorpion MK11.png' },
+  'Flappy Bird': { file: 'Flappy Bird arcade game (32956457128).jpg' },
+  // Hoạt hình
+  'Minnie Mouse': { file: 'Minnie Mouse (Steamboat Willie).png' },
+  'Bambi': { file: 'Bambi 1942 trailer- 00 min 29 s.png' },
+  'Shrek (Chàng Chằn Tinh)': { file: 'Shrek lass nach - panoramio.jpg' },
+  'Gru (Kẻ Trộm Mặt Trăng)': { file: 'Despicable Me - Felonius Gru on Parade Float Waving (41640936234).jpg' },
+  'Squidward (SpongeBob)': { file: 'Squidward Tentacles.svg' },
+  'Bugs Bunny': { file: 'Bugs Bunny in MultiVersus trailer.png' },
+  'Tweety': { file: 'Loouneyjf1833 04 (Tweety Bird).JPG' },
+  'Scooby-Doo': { file: 'Skooby-Doo.jpg' },
+  'Báo Hồng (Pink Panther)': { file: 'The Pink Panther in The Pink Panther trailer (1963) 03.png' },
+  'Bart Simpson': { file: 'Bart Simpson statue.jpg' },
+  // Anime
+  'Son Goku': { file: 'CPBR2015 - 02 (cropped).jpg' },
+  'Vegeta': { file: 'Bushwick Brooklyn Art 450.jpg' },
+  'Bulma (Dragon Ball)': { file: 'Phoenix Comicon 2012 - Bulma cosplay.jpg' },
+  'Krillin (Dragon Ball)': { file: 'Krillin in Dragon Ball FighterZ (cropped).png' },
+  'Naruto': { file: 'Naruto forehead cover-2.JPG' },
+  'Luffy': { file: 'Figura Monkey D Luffy A74007320250206.jpg' },
+  'Pikachu': { file: 'Pikachu Parade (14905092432).jpg' },
+  'Snorlax (Pokémon)': { file: 'MAGFest IMG 8541 (32102985541).jpg' },
+  // Siêu anh hùng
+  'Iron Man': { file: 'Iron Man transparent background.png' },
+  'Hulk': { file: 'Denis Bourez - Madame Tussauds, London (8747024027).jpg' },
+  'Doctor Strange': { file: 'New York Comic Con 2014 - Doctor Strange cosplay (15333829317).jpg' },
+  'Scarlet Witch': { file: 'Scarlet Witch (16571810588).jpg' },
+  'Hawkeye': { file: 'Phoenix Comicon 2011 Hawkeye from the Avengers.jpg' },
+  'Nick Fury': { file: 'SDCC 2012 - Nick Fury Cosplay.jpg' },
+  'Deadpool': { file: 'Deadpool, Georgia Viaduct, Vancouver, April 6 2015 - 3.jpg' },
+  'Ghost Rider': { file: 'NTF 2014 - Ghost Rider (15614249517).jpg' },
+  'Thanos': { file: 'THANOS-Cosplay.jpg' },
+  'Ultron': { file: 'Cosplay Ultron Dragon Con 2013.jpg' },
+  'Green Goblin': { file: 'Wintercon 2016 - Green Goblin Cosplay.jpg' },
+  'Doctor Octopus': { file: 'NYCC 2019 Cosplay of Doctor Octopus - 02.jpg' },
+  'Doctor Doom': { file: 'Doctor Doom.jpg' },
+  'Batman': { file: 'Batman in Justice League TV series.png' },
+  'Superman': { file: 'Superman Can See How Smoking Harms Your Lungs and Your Heart.jpg' },
+  'Wonder Woman': { file: 'Lynda Carter Wonder Woman.JPG' },
+  'Harley Quinn': { file: 'Harley Quinn MultiVersus.png' },
+  'Lex Luthor': { file: 'Lex Luthor (13736288014).jpg' },
+  // Phim
+  'Hermione Granger': { file: 'Hermione Granger Warner Bros Tour London.jpg' },
+  'Ron Weasley': { file: 'Ron Weasley.jpg' },
+  'Chúa Tể Voldemort': { file: 'Lord Voldemort\'s Figure.jpg' },
+  'Cụ Dumbledore': { file: 'Albus-DII 1.1.jpg' },
+  'James Bond (Điệp Viên 007)': { file: 'Snap from Wax Museum at Innovative Film city Bangalore 144323.jpg' },
+  'Darth Vader': { file: 'Darth Vader at Galaxy’s Edge (cropped).jpg' },
+  'Yoda': { file: '2021-10-31 11-09-16 sf-connexion-Colmar.jpg' },
+  'Frodo (Chúa Tể Những Chiếc Nhẫn)': { file: 'Frodo by Mark Ferrari.jpg' },
+  'Legolas': { file: 'Legolas Greenleaf by Benjamin Drake.png' },
+  'Forrest Gump': { file: 'Snap from Wax Museum at Innovative Film city Bangalore 144344.jpg' },
+  'Optimus Prime (Transformers)': { file: 'Transformers - The Ride at Universal Studios Singapore, 20240206 1247 6415.jpg' },
+  'Indiana Jones': { file: 'Bullwhip and IJ hat.jpg' },
+  // Lịch sử Việt Nam
+  'Lê Thánh Tông': { file: 'Lê Thánh Tông.jpg' },
+  // Động vật
+  'Con Muỗi': { file: 'Mosquito 2007-2.jpg' }
 };
 
 // Từ khoá mô tả hợp lệ theo gói (Wikidata). Gói không có ở đây được nhận luôn rồi xem lại bằng tay.
