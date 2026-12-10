@@ -8,8 +8,6 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- PeerJS CDN -->
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     body {
       font-family: 'Plus Jakarta Sans', sans-serif;
@@ -349,7 +347,7 @@
 
           <!-- Nhánh 1: Đặt câu hỏi -->
           <div class="flex gap-1.5">
-            <input id="input-question" type="text" placeholder="Ví dụ: Tôi có phải là ca sĩ không?..." class="flex-grow bg-slate-950 border border-slate-700/80 rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 text-slate-100 placeholder-slate-500 disabled:opacity-40 disabled:cursor-not-allowed">
+            <input id="input-question" type="text" maxlength="160" placeholder="Ví dụ: Tôi có phải là ca sĩ không?..." class="flex-grow bg-slate-950 border border-slate-700/80 rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 text-slate-100 placeholder-slate-500 disabled:opacity-40 disabled:cursor-not-allowed">
             <button id="btn-open-question-assistant" class="px-3 py-2.5 rounded-2xl bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 border border-indigo-500/40 text-xs font-bold transition active:scale-95 flex items-center gap-1 flex-shrink-0" title="Gợi ý câu hỏi">
               <span>💡</span>
               <span class="hidden sm:inline">Gợi ý</span>
@@ -361,7 +359,7 @@
 
           <!-- Nhánh 2: Chốt đoán tên -->
           <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5 pt-1">
-            <input id="input-guess-name" type="text" placeholder="Tôi đoán tôi là ai? (Ví dụ: Sơn Tùng, Doraemon)..." class="flex-grow bg-slate-950 border border-slate-700/80 rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/30 text-slate-100 placeholder-slate-500">
+            <input id="input-guess-name" type="text" maxlength="60" placeholder="Tôi đoán tôi là ai? (Ví dụ: Sơn Tùng, Doraemon)..." class="flex-grow bg-slate-950 border border-slate-700/80 rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/30 text-slate-100 placeholder-slate-500">
             <div class="flex gap-1.5 w-full sm:w-auto">
               <button id="btn-make-guess" class="flex-1 sm:flex-initial bg-emerald-600 hover:bg-emerald-500 text-white font-black px-4 py-2.5 rounded-2xl text-xs sm:text-sm transition active:scale-95 flex-shrink-0">
                 Chốt đoán!
