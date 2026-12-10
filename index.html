@@ -196,6 +196,7 @@
         <span id="badge-current-theme" class="px-3 py-1 bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-bold rounded-xl max-w-[160px] truncate">
           Sao Việt
         </span>
+        <span id="badge-lobby-difficulty" class="px-3 py-1 bg-sky-500/10 border border-sky-500/25 text-sky-300 text-xs font-bold rounded-xl hidden"></span>
         <span id="badge-lobby-timer" class="px-3 py-1 bg-amber-500/10 border border-amber-500/25 text-amber-300 text-xs font-bold rounded-xl">
           ⏱️ 45s
         </span>
@@ -560,6 +561,14 @@
       </div>
 
       <div class="bg-slate-950/90 p-3 rounded-2xl border border-amber-500/30 mb-3">
+        <div id="modal-difficulty-section" class="mb-3">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-black uppercase tracking-wider text-amber-400">Mức độ</span>
+            <span class="text-[10px] text-slate-500">Chọn một hay nhiều mức</span>
+          </div>
+          <div id="modal-difficulty-buttons" class="grid grid-cols-3 gap-1.5"></div>
+          <p id="modal-difficulty-hint" class="text-[10px] text-slate-500 leading-snug mt-1.5 px-0.5"></p>
+        </div>
         <div class="flex items-center justify-between mb-2">
           <span class="text-xs font-black uppercase tracking-wider text-amber-400">Chọn gói chủ đề</span>
           <div class="flex items-center gap-2 text-[10px]">

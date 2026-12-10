@@ -79,7 +79,6 @@ const OVERRIDES = {
   'Uyên Linh': { vi: ['Uyên Linh', 'Uyên Linh (ca sĩ)'], en: [] },
   'Thành Lộc': { vi: ['Thành Lộc', 'Thành Lộc (nghệ sĩ)'], en: [] },
   'Hữu Châu': { vi: ['Hữu Châu (nghệ sĩ)', 'Hữu Châu (diễn viên)', 'Hữu Châu'], en: [] },
-  'Hồng Vân': { vi: ['Hồng Vân (nghệ sĩ)', 'Hồng Vân (diễn viên)', 'Hồng Vân'], en: [] },
   'Nhã Phương': { vi: ['Nhã Phương (diễn viên)', 'Nhã Phương'], en: [] },
   'Tiểu Vy': { vi: ['Trần Tiểu Vy'], en: ['Trần Tiểu Vy'] },
   'Kỳ Duyên (hoa hậu)': { vi: ['Nguyễn Cao Kỳ Duyên (hoa hậu)'], en: [] },
@@ -159,16 +158,12 @@ const OVERRIDES = {
   'Chương Tử Di': { en: ['Zhang Ziyi'] },
   'Trương Mạn Ngọc': { en: ['Maggie Cheung'] },
   'Thư Kỳ': { en: ['Shu Qi'] },
-  'Lâm Chí Linh': { en: ['Lin Chi-ling'] },
   'Lâm Thanh Hà': { en: ['Brigitte Lin'] },
   'Ngô Kinh': { en: ['Wu Jing (actor)'] },
   'Dương Tử (diễn viên)': { vi: ['Dương Tử (diễn viên)', 'Dương Tử (diễn viên Trung Quốc)'], en: ['Yang Zi (actress)'] },
   'Triệu Lộ Tư': { en: ['Zhao Lusi'] },
   'Lộc Hàm': { en: ['Lu Han'] },
   'Vương Tuấn Khải': { en: ['Karry Wang'] },
-  'Dịch Dương Thiên Tỉ': { en: ['Jackson Yee'] },
-  'Baifern Pimchanok': { vi: ['Pimchanok Luevisadpaibul', 'Baifern Pimchanok'], en: ['Pimchanok Luevisadpaibul'] },
-  'Bright Vachirawit': { vi: ['Vachirawit Chivaree', 'Bright Vachirawit'], en: ['Vachirawit Chivaree'] },
 
   // Meme: chỉ vài meme có ảnh tự do
   'Doge (Chó Shiba)': { vi: [], en: ['Doge (meme)', 'Kabosu (dog)'] },
@@ -219,8 +214,6 @@ const OVERRIDES = {
   'Nguyễn Huy Hoàng (bơi)': { vi: ['Nguyễn Huy Hoàng (vận động viên bơi lội)', 'Nguyễn Huy Hoàng (bơi lội)', 'Nguyễn Huy Hoàng (vận động viên)'], en: ['Nguyễn Huy Hoàng (swimmer)', 'Nguyễn Huy Hoàng'] },
   'Xavi': { vi: ['Xavi', 'Xavi Hernández'], en: ['Xavi'] },
   'Roberto Carlos': { vi: ['Roberto Carlos (cầu thủ bóng đá)', 'Roberto Carlos'], en: ['Roberto Carlos (footballer)', 'Roberto Carlos'] },
-  'Kim Yuna': { vi: ['Kim Yu-na', 'Kim Yuna'], en: ['Kim Yuna'] },
-  'Viktor Axelsen': { file: 'Viktor Axelsen (DEN) 2010.jpg' }, // ảnh trong bài: người quá nhỏ
 
   // Lịch sử Việt Nam
   'Vua Hùng': { vi: ['Hùng Vương'], en: [] },
