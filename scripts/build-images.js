@@ -249,18 +249,18 @@ const OVERRIDES = {
   'Con Nhện': { vi: [], en: ['European garden spider'] },
   'Khủng Long': { vi: [], en: ['Tyrannosaurus'] },
 
-  // Bài viết không có ảnh tự do: ảnh tự do khác trên Commons (ảnh Wikidata, thẻ "mô tả nội dung"),
-  // với nhân vật có bản quyền thường là ảnh cosplay, tượng, mô hình hoặc ảnh quảng bá phát hành theo CC.
+  // Bài viết không có ảnh tự do: ảnh tự do khác trên Commons (ảnh Wikidata, thẻ "mô tả nội dung").
+  // Nhân vật có bản quyền: chỉ ảnh chụp cosplay, tượng, mô hình, ảnh chính hãng phát hành theo CC
+  // hoặc ảnh đã hết bản quyền. Không dùng tranh fan tự vẽ / vẽ tường (Commons không cho phép, dễ bị xoá).
   // Đã xem tay từng ảnh ở cỡ ô trong game.
-  // Meme
-  'Chill Guy': { file: 'Chill guy wood carving.jpg' },
-  'Skibidi Toilet': { file: 'Skibidi Toilet.svg' },
   // Game
-  'Luigi': { file: 'GER Wuppertal, Obere Lichtenplatzer Straße 010.jpg' },
-  'Pac-Man': { file: 'Pac-Man gameplay (1x pixel-perfect recreation).png' },
   'Steve (Minecraft)': { file: 'Steve? 2.png' },
   'Scorpion (Mortal Kombat)': { file: 'Scorpion MK11.png' },
   'Flappy Bird': { file: 'Flappy Bird arcade game (32956457128).jpg' },
+  'Bowser': { file: 'AVCON 2012 - Bowser.jpg' },
+  'Kratos (God of War)': { file: 'DragonCon 2012 - Kratos.jpg' },
+  'Chun-Li (Street Fighter)': { file: 'Chun-Li, Riminicomix 2021 (51406100456).jpg' },
+  'Chim Đỏ (Angry Birds)': { file: 'Comic Con Brussels 2016 - Angry Birds (26675226465).jpg' },
   // Hoạt hình
   'Minnie Mouse': { file: 'Minnie Mouse (Steamboat Willie).png' },
   'Bambi': { file: 'Bambi 1942 trailer- 00 min 29 s.png' },
@@ -274,13 +274,21 @@ const OVERRIDES = {
   'Bart Simpson': { file: 'Bart Simpson statue.jpg' },
   // Anime
   'Son Goku': { file: 'CPBR2015 - 02 (cropped).jpg' },
-  'Vegeta': { file: 'Bushwick Brooklyn Art 450.jpg' },
   'Bulma (Dragon Ball)': { file: 'Phoenix Comicon 2012 - Bulma cosplay.jpg' },
   'Krillin (Dragon Ball)': { file: 'Krillin in Dragon Ball FighterZ (cropped).png' },
   'Naruto': { file: 'Naruto forehead cover-2.JPG' },
   'Luffy': { file: 'Figura Monkey D Luffy A74007320250206.jpg' },
   'Pikachu': { file: 'Pikachu Parade (14905092432).jpg' },
   'Snorlax (Pokémon)': { file: 'MAGFest IMG 8541 (32102985541).jpg' },
+  'Vegeta': { file: 'NYCC 2018 pics 28.jpg' },
+  'Piccolo (Dragon Ball)': { file: 'Cosplay World 2024 - Piccolo cosplay.jpg' },
+  'Itachi (Naruto)': { file: 'Cosplay d\'Itachi Uchiwa @aanthonym.jpg' },
+  'Ash Ketchum (Pokémon)': { file: 'Ash Ketchum (5764005330).jpg' },
+  'Charizard (Pokémon)': { file: 'Anime North 2019 C IMG 0444.jpg' },
+  'Tanjiro': { file: 'HD @alerce.media J4A0357 REDES 150dpi.jpg' },
+  'Levi Ackerman': { file: 'Livai Ackerman aanthonym.jpg' },
+  'Ryuk (Death Note)': { file: 'Cosplay New York Comic Con 2023 - Cosplay of Ryuk.png' },
+  'Frieren': { file: 'Frieren cosplay at SMASH Chibi (54944770127).jpg' },
   // Siêu anh hùng
   'Iron Man': { file: 'Iron Man transparent background.png' },
   'Hulk': { file: 'Denis Bourez - Madame Tussauds, London (8747024027).jpg' },
@@ -300,23 +308,27 @@ const OVERRIDES = {
   'Wonder Woman': { file: 'Lynda Carter Wonder Woman.JPG' },
   'Harley Quinn': { file: 'Harley Quinn MultiVersus.png' },
   'Lex Luthor': { file: 'Lex Luthor (13736288014).jpg' },
+  'Captain America': { file: 'Captain America (Bangalore, 2025) 02.jpg' },
   // Phim
   'Hermione Granger': { file: 'Hermione Granger Warner Bros Tour London.jpg' },
-  'Ron Weasley': { file: 'Ron Weasley.jpg' },
   'Chúa Tể Voldemort': { file: 'Lord Voldemort\'s Figure.jpg' },
   'Cụ Dumbledore': { file: 'Albus-DII 1.1.jpg' },
   'James Bond (Điệp Viên 007)': { file: 'Snap from Wax Museum at Innovative Film city Bangalore 144323.jpg' },
   'Darth Vader': { file: 'Darth Vader at Galaxy’s Edge (cropped).jpg' },
   'Yoda': { file: '2021-10-31 11-09-16 sf-connexion-Colmar.jpg' },
-  'Frodo (Chúa Tể Những Chiếc Nhẫn)': { file: 'Frodo by Mark Ferrari.jpg' },
-  'Legolas': { file: 'Legolas Greenleaf by Benjamin Drake.png' },
   'Forrest Gump': { file: 'Snap from Wax Museum at Innovative Film city Bangalore 144344.jpg' },
   'Optimus Prime (Transformers)': { file: 'Transformers - The Ride at Universal Studios Singapore, 20240206 1247 6415.jpg' },
   'Indiana Jones': { file: 'Bullwhip and IJ hat.jpg' },
+  'Gã Hề Pennywise (It)': { file: 'Los Angeles Comic Con 2019 AKA Comikaze - Cosplay of Pennywise the Dancing Clown 2.jpg' },
   // Lịch sử Việt Nam
   'Lê Thánh Tông': { file: 'Lê Thánh Tông.jpg' },
   // Động vật
-  'Con Muỗi': { file: 'Mosquito 2007-2.jpg' }
+  'Con Muỗi': { file: 'Mosquito 2007-2.jpg' },
+  'Hươu Cao Cổ': { file: 'Kruger National Park (ZA), Giraffe -- 2024 -- 0431.jpg' },
+  'Ngựa Vằn': { file: 'Equus quagga burchellii - Etosha, 2014.jpg' },
+  'Tê Giác': { file: 'Indian rhinoceros in Kaziranga National Park March 2025 by Tisha Mukherjee 06.jpg' },
+  'Con Bướm': { file: 'Common Lime Butterfly Papilio demoleus by Kadavoor.JPG' },
+  'Con Tôm': { file: 'Heterocarpus ensifer.jpg' }
 };
 
 // Từ khoá mô tả hợp lệ theo gói (Wikidata). Gói không có ở đây được nhận luôn rồi xem lại bằng tay.
