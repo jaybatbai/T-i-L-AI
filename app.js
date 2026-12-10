@@ -530,12 +530,12 @@ class FeedbackEngine {
 
     const themeKey = getThemeKeyByCharacter(characterName);
 
-    if (themeKey === 'ANIME') {
+    if (themeKey === 'ANIME' || themeKey === 'GAME') {
       const notes = [440, 554.37, 659.25, 880, 1108.73, 1318.51];
       notes.forEach((freq, idx) => {
         this.playTone(freq, 'square', 0.12, 0.1, idx * 80);
       });
-    } else if (themeKey === 'HEROES') {
+    } else if (themeKey === 'HEROES' || themeKey === 'SPORTS') {
       const notes = [392, 523.25, 659.25, 783.99, 1046.5];
       notes.forEach((freq, idx) => {
         this.playTone(freq, 'sawtooth', 0.25, 0.12, idx * 110);
@@ -581,13 +581,20 @@ const STORAGE_KEY_PRESETS = 'whoami_selected_preset_keys_v4';
 const STORAGE_KEY_CUSTOM = 'whoami_custom_character_list_v4';
 const STORAGE_KEY_SHEET_THEMES = 'whoami_sheet_themes_v4';
 const STORAGE_KEY_NOTEPAD = 'whoami_private_notepad_content';
+const STORAGE_KEY_CATALOG_VERSION = 'whoami_catalog_version';
+const CATALOG_VERSION = '2';
+
+// Gói mặc định khai báo trong data.js
+function defaultPresetKeys() {
+  return [...(window.DEFAULT_PRESET_KEYS || ['SHOWBIZ'])];
+}
 const SESSION_STORAGE_KEY = 'whoami_active_session_v8';
 
-let selectedPresetKeys = ['SHOWBIZ'];
+let selectedPresetKeys = defaultPresetKeys();
 let customCharacters = [];
 let sheetThemes = {};
 let currentCharacterPool = [];
-let currentThemeName = 'Showbiz';
+let currentThemeName = 'Sao Việt';
 let searchQuery = '';
 
 let hostTimerEnabled = true;
@@ -657,8 +664,19 @@ function loadCharacterPool() {
       const parsed = JSON.parse(savedPresets);
       if (Array.isArray(parsed) && parsed.length > 0) selectedPresetKeys = parsed;
     } catch (e) {
-      selectedPresetKeys = ['SHOWBIZ'];
+      selectedPresetKeys = defaultPresetKeys();
     }
+  }
+
+  // Bản danh mục 2 tách gói "Showbiz" cũ (gồm cả sao quốc tế) thành Sao Việt / Sao Âu Mỹ / Sao Châu Á:
+  // ai đang chọn Showbiz thì được chọn thêm 2 gói mới để giữ nguyên các nhân vật cũ.
+  if (localStorage.getItem(STORAGE_KEY_CATALOG_VERSION) !== CATALOG_VERSION) {
+    if (selectedPresetKeys.includes('SHOWBIZ')) {
+      ['INTL_STARS', 'ASIAN_STARS'].forEach(key => {
+        if (!selectedPresetKeys.includes(key)) selectedPresetKeys.push(key);
+      });
+    }
+    localStorage.setItem(STORAGE_KEY_CATALOG_VERSION, CATALOG_VERSION);
   }
 
   if (savedCustom) {
@@ -756,7 +774,7 @@ window.deleteSheetTheme = function(themeId, event) {
     delete sheetThemes[themeId];
     selectedPresetKeys = selectedPresetKeys.filter(k => k !== themeId);
     if (selectedPresetKeys.length === 0 && customCharacters.length === 0) {
-      selectedPresetKeys = ['SHOWBIZ'];
+      selectedPresetKeys = defaultPresetKeys();
     }
     rebuildCharacterPool();
     renderModalPresetButtons();
@@ -3297,8 +3315,8 @@ document.addEventListener('DOMContentLoaded', () => {
     btnDeselectAllPresets.addEventListener('click', () => {
       sound.pop();
       if (customCharacters.length === 0) {
-        selectedPresetKeys = ['SHOWBIZ'];
-        showToast('Giữ lại gói Showbiz mặc định');
+        selectedPresetKeys = defaultPresetKeys();
+        showToast('Giữ lại các gói mặc định (Sao Việt, Âu Mỹ, Châu Á)');
       } else {
         selectedPresetKeys = [];
         showToast('Đang dùng danh sách tự chọn');
@@ -3458,9 +3476,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (btnResetDefaultChars) {
     btnResetDefaultChars.addEventListener('click', () => {
-      if (confirm('Khôi phục lại gói Showbiz gốc & xóa các gói Sheet?')) {
+      if (confirm('Khôi phục các gói mặc định & xóa các gói Sheet?')) {
         sound.pop();
-        selectedPresetKeys = ['SHOWBIZ'];
+        selectedPresetKeys = defaultPresetKeys();
         customCharacters = [];
         sheetThemes = {};
         searchQuery = '';
