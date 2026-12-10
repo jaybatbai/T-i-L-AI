@@ -1,28 +1,435 @@
 // ==========================================
 // CẤU HÌNH TRUYỀN THÔNG THỜI GIAN THỰC (REALTIME ENGINE)
 // ==========================================
+// Lưu ý về ntfy.sh (tài khoản ẩn danh):
+//  - Tối đa 250 tin nhắn / ngày cho MỖI ĐỊA CHỈ IP (mọi máy dùng chung Wi-Fi tính chung).
+//  - Mỗi tin tối đa 4096 byte; lớn hơn sẽ bị chuyển thành file đính kèm.
+// Vì vậy: trạng thái được nén, chỉ gửi vài dòng log gần nhất, gom nhiều thay đổi
+// thành một lần gửi, và không dùng heartbeat định kỳ.
 const REALTIME_ENDPOINT = 'https://ntfy.sh';
 const REALTIME_WS_ENDPOINT = 'wss://ntfy.sh';
-const TOPIC_PREFIX = 'whoami_v7_room_';
+const TOPIC_PREFIX = 'whoami_v8_room_';
+
+const MAX_MESSAGE_BYTES = 3900;
+const STATE_LOG_TAILS = [12, 8, 4, 2, 0];
+const BROADCAST_DEBOUNCE_MS = 250;
+const AWAY_GRACE_MS = 20000;
+const WS_IDLE_TIMEOUT_MS = 110000; // ntfy gửi keepalive mỗi 45 giây
+const BEACON_REFRESH_MS = 30000;
+const REACTION_COOLDOWN_MS = 1500;
+const CLIENT_JOIN_TIMEOUT_MS = 12000;
+
+const ALLOWED_REACTIONS = ['😂', '🔥', '🤡', '👏', '😱', '💩'];
+const QUESTION_ANSWERS = ['YES', 'NO', 'UNKNOWN'];
+const GUESS_ANSWERS = ['CORRECT', 'WRONG'];
+const MAX_NAME_LEN = 18;
+const MAX_QUESTION_LEN = 160;
+const MAX_GUESS_LEN = 60;
 
 let roomWs = null;
-let heartbeatTimer = null;
+let wsIntentionalClose = false;
+let wsReconnectAttempts = 0;
+let wsReconnectTimer = null;
+let wsIdleTimer = null;
+let wsHandlers = null;
+let wsMessageQueue = Promise.resolve();
+let lastNtfyMessageId = null;
+let leavingIntentionally = false;
 
 function getRoomTopic(code) {
   return `${TOPIC_PREFIX}${code.trim().toLowerCase()}`;
 }
 
-async function publishRealtimeMessage(roomCode, msgObj) {
-  try {
-    const topic = getRoomTopic(roomCode);
-    await fetch(`${REALTIME_ENDPOINT}/${topic}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain' },
-      body: JSON.stringify(msgObj)
-    });
-  } catch (e) {
-    console.error('Publish Error:', e);
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function escapeHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function cleanText(value, maxLen) {
+  return String(value == null ? '' : value)
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function randomId(prefix) {
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  return prefix + '_' + Array.from(bytes, b => (b % 36).toString(36)).join('');
+}
+
+function isValidId(id) {
+  return typeof id === 'string' && /^(host|user)_[a-z0-9]{6,16}$/.test(id);
+}
+
+function byteLength(str) {
+  return new TextEncoder().encode(str).length;
+}
+
+// ------------------------------------------
+// MÃ HOÁ (WebCrypto): ECDH để trao khoá, AES-GCM để mã hoá, ECDSA để ký
+// ------------------------------------------
+const textEnc = new TextEncoder();
+const textDec = new TextDecoder();
+const ECDH_ALG = { name: 'ECDH', namedCurve: 'P-256' };
+const ECDSA_ALG = { name: 'ECDSA', namedCurve: 'P-256' };
+const ECDSA_SIGN = { name: 'ECDSA', hash: 'SHA-256' };
+
+const b64 = {
+  enc(buf) {
+    const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(s);
+  },
+  dec(str) {
+    const s = atob(str);
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
   }
+};
+
+function isCryptoSupported() {
+  return !!(window.crypto && window.crypto.subtle && window.isSecureContext !== false);
+}
+
+async function generateIdentity(withSigning) {
+  const ecdh = await crypto.subtle.generateKey(ECDH_ALG, true, ['deriveKey']);
+  const identity = {
+    ecdhPriv: ecdh.privateKey,
+    ecdhPub: b64.enc(await crypto.subtle.exportKey('raw', ecdh.publicKey))
+  };
+  if (withSigning) {
+    const sign = await crypto.subtle.generateKey(ECDSA_ALG, true, ['sign', 'verify']);
+    identity.signPriv = sign.privateKey;
+    identity.signPub = b64.enc(await crypto.subtle.exportKey('raw', sign.publicKey));
+  }
+  return identity;
+}
+
+async function exportIdentity(identity) {
+  const out = {
+    ecdhPriv: await crypto.subtle.exportKey('jwk', identity.ecdhPriv),
+    ecdhPub: identity.ecdhPub
+  };
+  if (identity.signPriv) {
+    out.signPriv = await crypto.subtle.exportKey('jwk', identity.signPriv);
+    out.signPub = identity.signPub;
+  }
+  return out;
+}
+
+async function importIdentity(data) {
+  const identity = {
+    ecdhPriv: await crypto.subtle.importKey('jwk', data.ecdhPriv, ECDH_ALG, true, ['deriveKey']),
+    ecdhPub: data.ecdhPub
+  };
+  if (data.signPriv) {
+    identity.signPriv = await crypto.subtle.importKey('jwk', data.signPriv, ECDSA_ALG, true, ['sign']);
+    identity.signPub = data.signPub;
+  }
+  return identity;
+}
+
+async function deriveSharedKey(myPriv, theirPubB64) {
+  const pub = await crypto.subtle.importKey('raw', b64.dec(theirPubB64), ECDH_ALG, false, []);
+  return crypto.subtle.deriveKey(
+    { name: 'ECDH', public: pub },
+    myPriv,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+// Dữ liệu bổ sung (AAD) gắn ciphertext với phòng, chiều gửi và người chơi,
+// để không thể lấy tin của chiều này phát lại thành tin của chiều kia.
+function cipherContext(direction, playerId) {
+  return textEnc.encode(`${currentRoomCode}|${direction}|${playerId}`);
+}
+
+async function encryptJson(key, obj, aad) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: aad },
+    key,
+    textEnc.encode(JSON.stringify(obj))
+  );
+  return { iv: b64.enc(iv), ct: b64.enc(ct) };
+}
+
+async function decryptJson(key, { iv, ct }, aad) {
+  const plain = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: b64.dec(iv), additionalData: aad },
+    key,
+    b64.dec(ct)
+  );
+  return JSON.parse(textDec.decode(plain));
+}
+
+async function importVerifyKey(pubB64) {
+  return crypto.subtle.importKey('raw', b64.dec(pubB64), ECDSA_ALG, false, ['verify']);
+}
+
+async function signString(priv, str) {
+  return b64.enc(await crypto.subtle.sign(ECDSA_SIGN, priv, textEnc.encode(str)));
+}
+
+async function verifyString(verifyKey, sigB64, str) {
+  try {
+    if (typeof sigB64 !== 'string') return false;
+    return await crypto.subtle.verify(ECDSA_SIGN, verifyKey, b64.dec(sigB64), textEnc.encode(str));
+  } catch (e) {
+    return false;
+  }
+}
+
+async function keyFingerprint(pubB64) {
+  const digest = await crypto.subtle.digest('SHA-256', b64.dec(pubB64));
+  return b64.enc(digest).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '').slice(0, 16);
+}
+
+// ------------------------------------------
+// NÉN DỮ LIỆU (để trạng thái luôn dưới giới hạn 4096 byte của ntfy)
+// ------------------------------------------
+const canDecompress = typeof DecompressionStream !== 'undefined';
+const canCompress = typeof CompressionStream !== 'undefined';
+
+async function deflateToB64(str) {
+  const stream = new Blob([str]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+  return b64.enc(await new Response(stream).arrayBuffer());
+}
+
+async function inflateFromB64(data) {
+  const stream = new Blob([b64.dec(data)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Response(stream).text();
+}
+
+// ------------------------------------------
+// GỬI TIN (có kiểm tra kết quả và thử lại)
+// ------------------------------------------
+let lastPublishWarningAt = 0;
+
+function warnPublishProblem(message) {
+  const now = Date.now();
+  if (now - lastPublishWarningAt < 8000) return;
+  lastPublishWarningAt = now;
+  showToast(message);
+}
+
+async function publishRaw(body, { retries = 2 } = {}) {
+  if (!currentRoomCode) return false;
+  if (byteLength(body) > 4000) {
+    console.error('Tin nhắn quá lớn, không gửi:', byteLength(body), 'byte');
+    return false;
+  }
+
+  const url = `${REALTIME_ENDPOINT}/${getRoomTopic(currentRoomCode)}`;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(url, { method: 'POST', body });
+      if (res.ok) return true;
+
+      let code = 0;
+      try { code = (await res.json()).code || 0; } catch (e) {}
+      console.error('Publish failed:', res.status, code);
+
+      if (res.status === 429 && code === 42908) {
+        warnPublishProblem('ntfy.sh đã hết hạn mức 250 tin/ngày cho mạng này. Hãy thử mạng khác hoặc chờ sang ngày mới.');
+        return false;
+      }
+      if (res.status !== 429 && res.status < 500) {
+        warnPublishProblem(`Máy chủ từ chối tin nhắn (lỗi ${res.status}).`);
+        return false;
+      }
+    } catch (e) {
+      console.error('Publish error:', e);
+    }
+
+    if (attempt >= retries) {
+      warnPublishProblem('Không gửi được dữ liệu tới máy chủ, hãy kiểm tra mạng!');
+      return false;
+    }
+    await sleep(1000 * Math.pow(2, attempt));
+  }
+}
+
+function withTimeout(promise, ms) {
+  return Promise.race([promise, sleep(ms).then(() => false)]);
+}
+
+// Gửi khi trang đang đóng: phải đồng bộ nên dùng sendBeacon với nội dung đã chuẩn bị sẵn.
+function publishBeacon(body) {
+  if (!body || !currentRoomCode) return;
+  const url = `${REALTIME_ENDPOINT}/${getRoomTopic(currentRoomCode)}`;
+  try {
+    if (navigator.sendBeacon && navigator.sendBeacon(url, body)) return;
+  } catch (e) {}
+  try {
+    fetch(url, { method: 'POST', body, keepalive: true });
+  } catch (e) {}
+}
+
+// ------------------------------------------
+// NHẬN TIN (WebSocket, tự kết nối lại, không mất tin nhờ tham số since)
+// ------------------------------------------
+function connectRoomSocket({ since = null, onOpen, onMessage }) {
+  closeRoomSocket();
+  wsIntentionalClose = false;
+  wsReconnectAttempts = 0;
+  wsHandlers = { onOpen, onMessage };
+  openRoomSocket(since, false);
+}
+
+function openRoomSocket(since, isReconnect) {
+  const topic = getRoomTopic(currentRoomCode);
+  const query = since ? `?since=${encodeURIComponent(since)}` : '';
+  const ws = new WebSocket(`${REALTIME_WS_ENDPOINT}/${topic}/ws${query}`);
+  roomWs = ws;
+
+  ws.onopen = () => {
+    if (ws !== roomWs) return;
+    wsReconnectAttempts = 0;
+    setStatusBanner('connection', null);
+    resetSocketIdleTimer();
+    if (wsHandlers && wsHandlers.onOpen) wsHandlers.onOpen(isReconnect);
+  };
+
+  ws.onmessage = (event) => {
+    if (ws !== roomWs) return;
+    resetSocketIdleTimer();
+
+    let data;
+    try {
+      data = JSON.parse(event.data);
+    } catch (e) {
+      console.warn('Không đọc được gói tin ntfy:', e);
+      return;
+    }
+    if (data.event !== 'message') return;
+    if (data.id) lastNtfyMessageId = data.id;
+
+    wsMessageQueue = wsMessageQueue
+      .then(async () => {
+        let text = data.message;
+        if (data.attachment && data.attachment.url) {
+          // ntfy biến tin > 4096 byte thành file đính kèm: tải nội dung về
+          if ((data.attachment.size || 0) > 65536) return;
+          const res = await fetch(data.attachment.url);
+          if (!res.ok) throw new Error('Không tải được tin đính kèm: ' + res.status);
+          text = await res.text();
+        }
+        let msg;
+        try {
+          msg = JSON.parse(text);
+        } catch (e) {
+          console.warn('Bỏ qua tin không hợp lệ:', e);
+          return;
+        }
+        if (!msg || typeof msg !== 'object') return;
+        if (wsHandlers && wsHandlers.onMessage) {
+          await wsHandlers.onMessage(msg, { time: data.time || 0 });
+        }
+      })
+      .catch(e => console.error('Lỗi xử lý tin nhắn:', e))
+      .then(() => persistCurrentSession());
+  };
+
+  ws.onerror = () => {
+    // onclose sẽ được gọi ngay sau đó và lo việc kết nối lại
+  };
+
+  ws.onclose = () => {
+    if (ws !== roomWs) return;
+    clearTimeout(wsIdleTimer);
+    if (wsIntentionalClose) return;
+    scheduleSocketReconnect();
+  };
+}
+
+function scheduleSocketReconnect() {
+  if (wsIntentionalClose || wsReconnectTimer) return;
+  const delay = Math.min(15000, 1000 * Math.pow(2, wsReconnectAttempts));
+  wsReconnectAttempts++;
+  setStatusBanner('connection', 'Mất kết nối máy chủ, đang kết nối lại...');
+  wsReconnectTimer = setTimeout(() => {
+    wsReconnectTimer = null;
+    if (!wsIntentionalClose) openRoomSocket(lastNtfyMessageId, true);
+  }, delay);
+}
+
+function resetSocketIdleTimer() {
+  clearTimeout(wsIdleTimer);
+  wsIdleTimer = setTimeout(() => {
+    // Không nhận được gì (kể cả keepalive) quá lâu: coi như kết nối đã chết
+    const dead = roomWs;
+    roomWs = null;
+    try { if (dead) dead.close(); } catch (e) {}
+    scheduleSocketReconnect();
+  }, WS_IDLE_TIMEOUT_MS);
+}
+
+function reconnectSocketNowIfNeeded() {
+  if (wsIntentionalClose || !wsHandlers) return;
+  if (roomWs && (roomWs.readyState === WebSocket.OPEN || roomWs.readyState === WebSocket.CONNECTING)) return;
+  clearTimeout(wsReconnectTimer);
+  wsReconnectTimer = null;
+  wsReconnectAttempts = 0;
+  openRoomSocket(lastNtfyMessageId, true);
+}
+
+function closeRoomSocket() {
+  wsIntentionalClose = true;
+  clearTimeout(wsReconnectTimer);
+  wsReconnectTimer = null;
+  clearTimeout(wsIdleTimer);
+  if (roomWs) {
+    const ws = roomWs;
+    roomWs = null;
+    try { ws.close(); } catch (e) {}
+  }
+  wsHandlers = null;
+}
+
+// ------------------------------------------
+// THANH THÔNG BÁO TRẠNG THÁI KẾT NỐI
+// ------------------------------------------
+const statusBannerMessages = {};
+const STATUS_BANNER_ORDER = ['connection', 'host'];
+
+function setStatusBanner(key, text) {
+  if (text) statusBannerMessages[key] = text;
+  else delete statusBannerMessages[key];
+
+  let banner = document.getElementById('status-banner');
+  const activeKey = STATUS_BANNER_ORDER.find(k => statusBannerMessages[k]);
+
+  if (!activeKey) {
+    if (banner) banner.classList.add('hidden');
+    return;
+  }
+
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'status-banner';
+    banner.className = 'fixed top-14 left-1/2 -translate-x-1/2 z-[60] max-w-[92vw] px-3 py-2 rounded-2xl bg-rose-600/95 text-white text-xs font-bold shadow-2xl border border-rose-400/50 flex items-center gap-2';
+    banner.innerHTML = '<span id="status-banner-text"></span><button onclick="leaveRoom()" class="px-2 py-0.5 rounded-lg bg-slate-950/40 hover:bg-slate-950/60 text-[11px] font-bold flex-shrink-0">Rời phòng</button>';
+    document.body.appendChild(banner);
+  }
+  banner.classList.remove('hidden');
+  const textEl = document.getElementById('status-banner-text');
+  if (textEl) textEl.textContent = statusBannerMessages[activeKey];
 }
 
 // ==========================================
@@ -123,12 +530,12 @@ class FeedbackEngine {
 
     const themeKey = getThemeKeyByCharacter(characterName);
 
-    if (themeKey === 'ANIME') {
+    if (themeKey === 'ANIME' || themeKey === 'GAME') {
       const notes = [440, 554.37, 659.25, 880, 1108.73, 1318.51];
       notes.forEach((freq, idx) => {
         this.playTone(freq, 'square', 0.12, 0.1, idx * 80);
       });
-    } else if (themeKey === 'HEROES') {
+    } else if (themeKey === 'HEROES' || themeKey === 'SPORTS') {
       const notes = [392, 523.25, 659.25, 783.99, 1046.5];
       notes.forEach((freq, idx) => {
         this.playTone(freq, 'sawtooth', 0.25, 0.12, idx * 110);
@@ -168,19 +575,193 @@ function getThemeKeyByCharacter(characterName) {
 }
 
 // ==========================================
+// ẢNH NHÂN VẬT
+// images.js (tự sinh bởi scripts/build-images.js) chứa ảnh có giấy phép tự do trên
+// Wikimedia Commons, kèm tác giả và giấy phép. Nhân vật không có ảnh hiện biểu tượng của gói.
+// Chủ phòng có thể tự gắn link ảnh cho nhân vật (Kho nhân vật): ảnh đó đi kèm nhân vật
+// theo đúng đường của nhân vật (mã hoá riêng từng người), và được ưu tiên hơn ảnh Commons.
+// Chỉ hiện ảnh cho nhân vật mà người xem được phép thấy: '???' là nhân vật của chính mình.
+// ==========================================
+const IMAGE_ORIGINAL_BASE = 'https://upload.wikimedia.org/wikipedia/';
+const IMAGE_THUMB_BASE = 'https://thumb.wikimedia.org/wikipedia/';
+const CUSTOM_IMAGE_MAX_LENGTH = 300; // link dài làm tin nhắn ntfy (tối đa ~4 KB) vượt giới hạn
+const failedImageUrls = new Set();
+let characterImageIndex = null;
+let characterEmojiIndex = null;
+let shownImageEntries = [];
+
+function normalizeCharKey(name) {
+  return String(name || '').normalize('NFC').trim().toLowerCase();
+}
+
+// Link ảnh tự thêm: chỉ nhận https, không khoảng trắng hay ký tự lạ, không quá dài.
+// Dùng cả khi chủ phòng nhập lẫn khi người chơi nhận link từ chủ phòng.
+function sanitizeImageUrl(value) {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  if (!text || text.length > CUSTOM_IMAGE_MAX_LENGTH || /[\s"'<>\\`]/.test(text)) return null;
+  let url;
+  try {
+    url = new URL(text);
+  } catch (e) {
+    return null;
+  }
+  if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) return null;
+  return url.href.length <= CUSTOM_IMAGE_MAX_LENGTH ? url.href : null;
+}
+
+// "Tên | link ảnh" -> { name, url }; url = null nếu không có link hoặc link không hợp lệ
+function parseNameWithImage(text) {
+  const raw = String(text || '');
+  const bar = raw.indexOf('|');
+  if (bar < 0) return { name: raw.trim(), url: null, hasLink: false };
+  const link = raw.slice(bar + 1).trim();
+  return { name: raw.slice(0, bar).trim(), url: sanitizeImageUrl(link), hasLink: link !== '' };
+}
+
+function imageHostName(url) {
+  try {
+    return new URL(url).hostname;
+  } catch (e) {
+    return '';
+  }
+}
+
+function imageFilePage(path) {
+  const parts = path.split('/');
+  const file = parts[1] === 'thumb' ? parts[4] : parts[3];
+  const host = parts[0] === 'commons' ? 'commons.wikimedia.org' : `${parts[0]}.wikipedia.org`;
+  return `https://${host}/wiki/File:${file}`;
+}
+
+// customUrl: link ảnh chủ phòng gắn cho nhân vật (nếu có), ưu tiên hơn ảnh Commons
+function getCharacterImage(name, customUrl) {
+  if (!isRevealedCharacter(name)) return null;
+  const custom = sanitizeImageUrl(customUrl);
+  if (custom && !failedImageUrls.has(custom)) {
+    return { src: custom, custom: true, host: imageHostName(custom) };
+  }
+  if (!characterImageIndex) {
+    characterImageIndex = new Map();
+    const table = window.CHARACTER_IMAGES || {};
+    Object.keys(table).forEach(key => {
+      const entry = table[key];
+      if (Array.isArray(entry) && typeof entry[0] === 'string' && /^(commons|vi|en)\/[^\s"'<>\\]+$/.test(entry[0])) {
+        characterImageIndex.set(normalizeCharKey(key), entry);
+      }
+    });
+  }
+  const entry = characterImageIndex.get(normalizeCharKey(name));
+  if (!entry) return null;
+  const src = (entry[0].split('/')[1] === 'thumb' ? IMAGE_THUMB_BASE : IMAGE_ORIGINAL_BASE) + entry[0];
+  if (failedImageUrls.has(src)) return null;
+  return {
+    src,
+    author: String(entry[1] || 'Không rõ'),
+    license: String(entry[2] || ''),
+    page: imageFilePage(entry[0])
+  };
+}
+
+function getCharacterEmoji(name) {
+  if (!characterEmojiIndex) {
+    characterEmojiIndex = new Map();
+    Object.values(window.PRESET_THEMES || {}).forEach(theme => {
+      const emoji = String(theme.name || '').split(' ')[0];
+      (theme.list || []).forEach(n => characterEmojiIndex.set(normalizeCharKey(n), emoji));
+    });
+  }
+  return characterEmojiIndex.get(normalizeCharKey(name)) || '🎭';
+}
+
+// '???' = nhân vật của chính mình (ẩn), '...' = chưa nhận được, 'Khán giả' = người xem
+function isRevealedCharacter(value) {
+  return typeof value === 'string' && value.trim() !== '' && value !== '???' && value !== '...' && value !== 'Khán giả';
+}
+
+window.handleCharacterImageError = function(img) {
+  failedImageUrls.add(img.getAttribute('src'));
+  img.remove();
+};
+
+// Ô ảnh vuông: ảnh nếu có, nếu không thì biểu tượng. sizeClass quyết định cỡ ô.
+// shown: Map tên -> ảnh đang hiện (cho bảng "Nguồn ảnh"). customUrl: ảnh chủ phòng tự gắn.
+function characterAvatarHtml(value, sizeClass, shown, customUrl) {
+  let fallback;
+  if (value === '???') fallback = '<span class="font-black font-mono text-amber-400">?</span>';
+  else if (!isRevealedCharacter(value)) fallback = '<span>⏳</span>';
+  else fallback = `<span>${escapeHtml(getCharacterEmoji(value))}</span>`;
+
+  const img = getCharacterImage(value, customUrl);
+  if (img && shown) shown.set(value, img);
+  const credit = img && (img.custom ? `Ảnh do chủ phòng thêm · ${img.host}` : `Ảnh: ${img.author} · ${img.license} · Wikimedia Commons`);
+  const imgHtml = img ? `<img src="${escapeHtml(img.src)}" alt="" title="${escapeHtml(credit)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="absolute inset-0 w-full h-full object-cover" style="object-position:50% 25%" onerror="handleCharacterImageError(this)">` : '';
+
+  return `<span class="relative ${sizeClass} rounded-xl overflow-hidden bg-slate-800/80 border border-slate-700/70 flex items-center justify-center flex-shrink-0 select-none" aria-hidden="true">${fallback}${imgHtml}</span>`;
+}
+
+function setHtmlIfChanged(el, html) {
+  if (el && el.__lastHtml !== html) {
+    el.innerHTML = html;
+    el.__lastHtml = html;
+  }
+}
+
+function openImageCredits() {
+  const modal = document.getElementById('modal-image-credits');
+  const list = document.getElementById('image-credits-list');
+  if (!modal || !list) return;
+  const rows = shownImageEntries.map(([name, shownImg]) => {
+    // Ảnh có thể đã lỗi sau khi bảng được dựng: lấy lại (ảnh lỗi bị bỏ, ảnh tự thêm lỗi thì về ảnh Commons)
+    const img = getCharacterImage(name, shownImg.custom ? shownImg.src : null);
+    if (!img) return '';
+    if (img.custom) {
+      return `
+      <div class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/80 border border-slate-800">
+        <img src="${escapeHtml(img.src)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" style="object-position:50% 25%">
+        <span class="overflow-hidden text-left">
+          <b class="block text-xs text-slate-100 truncate">${escapeHtml(name)}</b>
+          <span class="block text-[11px] text-slate-400 truncate">Ảnh do chủ phòng thêm · ${escapeHtml(img.host)}</span>
+        </span>
+      </div>`;
+    }
+    return `
+      <a href="${escapeHtml(img.page)}" target="_blank" rel="noopener noreferrer" class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-indigo-500/60 transition">
+        <img src="${escapeHtml(img.src)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" style="object-position:50% 25%">
+        <span class="overflow-hidden text-left">
+          <b class="block text-xs text-slate-100 truncate">${escapeHtml(name)}</b>
+          <span class="block text-[11px] text-slate-400 truncate">Ảnh: ${escapeHtml(img.author)} · ${escapeHtml(img.license)}</span>
+        </span>
+        <span class="ml-auto text-[10px] text-indigo-300 flex-shrink-0">Commons ↗</span>
+      </a>`;
+  }).join('');
+  list.innerHTML = rows || '<p class="text-xs text-slate-500 italic">Chưa có ảnh nào đang hiển thị.</p>';
+  modal.classList.remove('hidden');
+}
+
+// ==========================================
 // KHỞI TẠO BIẾN TRẠNG THÁI & LOCAL STORAGE
 // ==========================================
 const STORAGE_KEY_PRESETS = 'whoami_selected_preset_keys_v4';
 const STORAGE_KEY_CUSTOM = 'whoami_custom_character_list_v4';
+const STORAGE_KEY_CUSTOM_IMAGES = 'whoami_custom_character_images_v1';
 const STORAGE_KEY_SHEET_THEMES = 'whoami_sheet_themes_v4';
 const STORAGE_KEY_NOTEPAD = 'whoami_private_notepad_content';
-const SESSION_STORAGE_KEY = 'whoami_active_session_v7';
+const STORAGE_KEY_CATALOG_VERSION = 'whoami_catalog_version';
+const CATALOG_VERSION = '2';
 
-let selectedPresetKeys = ['SHOWBIZ'];
+// Gói mặc định khai báo trong data.js
+function defaultPresetKeys() {
+  return [...(window.DEFAULT_PRESET_KEYS || ['SHOWBIZ'])];
+}
+const SESSION_STORAGE_KEY = 'whoami_active_session_v8';
+
+let selectedPresetKeys = defaultPresetKeys();
 let customCharacters = [];
+let customImages = {}; // tên đã chuẩn hoá -> link ảnh chủ phòng tự gắn
 let sheetThemes = {};
 let currentCharacterPool = [];
-let currentThemeName = 'Showbiz';
+let currentThemeName = 'Sao Việt';
 let searchQuery = '';
 
 let hostTimerEnabled = true;
@@ -235,6 +816,22 @@ function loadCharacterPool() {
   const savedPresets = localStorage.getItem(STORAGE_KEY_PRESETS);
   const savedCustom = localStorage.getItem(STORAGE_KEY_CUSTOM);
   const savedSheetThemes = localStorage.getItem(STORAGE_KEY_SHEET_THEMES);
+  const savedCustomImages = localStorage.getItem(STORAGE_KEY_CUSTOM_IMAGES);
+
+  if (savedCustomImages) {
+    try {
+      const parsed = JSON.parse(savedCustomImages);
+      customImages = {};
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        Object.entries(parsed).forEach(([key, url]) => {
+          const safe = sanitizeImageUrl(url);
+          if (safe) customImages[normalizeCharKey(key)] = safe;
+        });
+      }
+    } catch (e) {
+      customImages = {};
+    }
+  }
 
   if (savedSheetThemes) {
     try {
@@ -250,8 +847,19 @@ function loadCharacterPool() {
       const parsed = JSON.parse(savedPresets);
       if (Array.isArray(parsed) && parsed.length > 0) selectedPresetKeys = parsed;
     } catch (e) {
-      selectedPresetKeys = ['SHOWBIZ'];
+      selectedPresetKeys = defaultPresetKeys();
     }
+  }
+
+  // Bản danh mục 2 tách gói "Showbiz" cũ (gồm cả sao quốc tế) thành Sao Việt / Sao Âu Mỹ / Sao Châu Á:
+  // ai đang chọn Showbiz thì được chọn thêm 2 gói mới để giữ nguyên các nhân vật cũ.
+  if (localStorage.getItem(STORAGE_KEY_CATALOG_VERSION) !== CATALOG_VERSION) {
+    if (selectedPresetKeys.includes('SHOWBIZ')) {
+      ['INTL_STARS', 'ASIAN_STARS'].forEach(key => {
+        if (!selectedPresetKeys.includes(key)) selectedPresetKeys.push(key);
+      });
+    }
+    localStorage.setItem(STORAGE_KEY_CATALOG_VERSION, CATALOG_VERSION);
   }
 
   if (savedCustom) {
@@ -310,8 +918,42 @@ function saveCharacterPool() {
   localStorage.setItem(STORAGE_KEY_PRESETS, JSON.stringify(selectedPresetKeys));
   localStorage.setItem(STORAGE_KEY_CUSTOM, JSON.stringify(customCharacters));
   localStorage.setItem(STORAGE_KEY_SHEET_THEMES, JSON.stringify(sheetThemes));
+  localStorage.setItem(STORAGE_KEY_CUSTOM_IMAGES, JSON.stringify(customImages));
   updateCharacterVaultUI();
 }
+
+function customImageFor(name) {
+  return sanitizeImageUrl(customImages[normalizeCharKey(name)]) || null;
+}
+
+function customImageAppliesLaterNote() {
+  return isHost && serverState && serverState.state === 'PLAYING' ? ' (áp dụng từ ván sau)' : '';
+}
+
+// Gắn / đổi / xoá link ảnh cho một nhân vật trong kho (cả nhân vật có sẵn lẫn tự thêm)
+window.editCharacterImage = function(index) {
+  const name = currentCharacterPool[index];
+  if (!name) return;
+  const key = normalizeCharKey(name);
+  const current = customImages[key] || '';
+  const input = prompt(`Link ảnh cho "${name}" (bắt đầu bằng https://, tối đa ${CUSTOM_IMAGE_MAX_LENGTH} ký tự).\nĐể trống rồi bấm OK để xoá ảnh đã gắn.`, current);
+  if (input === null) return;
+  if (!input.trim()) {
+    if (current) {
+      delete customImages[key];
+      sound.pop();
+      saveCharacterPool();
+      showToast(`Đã xoá ảnh của ${name}${customImageAppliesLaterNote()}`);
+    }
+    return;
+  }
+  const url = sanitizeImageUrl(input);
+  if (!url) return showToast(`Link ảnh phải bắt đầu bằng https:// và không quá ${CUSTOM_IMAGE_MAX_LENGTH} ký tự.`);
+  customImages[key] = url;
+  sound.pop();
+  saveCharacterPool();
+  showToast(`Đã gắn ảnh cho ${name}${customImageAppliesLaterNote()}`);
+};
 
 window.togglePresetTheme = function(presetKey) {
   const themeObj = (window.PRESET_THEMES && window.PRESET_THEMES[presetKey]) || sheetThemes[presetKey];
@@ -349,7 +991,7 @@ window.deleteSheetTheme = function(themeId, event) {
     delete sheetThemes[themeId];
     selectedPresetKeys = selectedPresetKeys.filter(k => k !== themeId);
     if (selectedPresetKeys.length === 0 && customCharacters.length === 0) {
-      selectedPresetKeys = ['SHOWBIZ'];
+      selectedPresetKeys = defaultPresetKeys();
     }
     rebuildCharacterPool();
     renderModalPresetButtons();
@@ -486,16 +1128,24 @@ function shuffle(array) {
   return arr;
 }
 
-window.leaveRoom = function() {
-  if (confirm('Bạn muốn rời khỏi phòng này?')) {
-    if (heartbeatTimer) clearInterval(heartbeatTimer);
-    if (clientJoinTimeoutTimer) clearTimeout(clientJoinTimeoutTimer);
-    if (roomWs) {
-      try { roomWs.close(); } catch (e) {}
+window.leaveRoom = async function() {
+  if (!confirm(isHost ? 'Bạn là Chủ phòng. Rời đi sẽ đóng phòng với mọi người. Tiếp tục?' : 'Bạn muốn rời khỏi phòng này?')) return;
+  leavingIntentionally = true;
+  try {
+    if (isHost && serverState) {
+      // Báo cho mọi người biết phòng đã đóng (gửi ngay, không chờ gom)
+      serverState.closed = true;
+      serverState.ver = (serverState.ver || 0) + 1;
+      await withTimeout(publishStateNow(), 4000);
+    } else if (!isHost && clientJoined) {
+      await withTimeout(sendAction('LEAVE'), 4000);
     }
-    clearSession();
-    location.reload();
+  } catch (e) {
+    console.warn('Không báo rời phòng được:', e);
   }
+  stopRealtime();
+  clearSession();
+  location.reload();
 };
 
 function showRoomQRCode() {
@@ -506,7 +1156,9 @@ function showRoomQRCode() {
   const qrRoomText = document.getElementById('qr-room-text');
   const modalQrCode = document.getElementById('modal-qr-code');
 
-  const joinUrl = `${window.location.origin}${window.location.pathname}?room=${currentRoomCode}`;
+  // Mã k= là dấu vân tay khoá của Chủ phòng: người vào bằng QR sẽ không bị phòng giả mạo đánh lừa
+  const fingerprintParam = myRoomFingerprint ? `&k=${encodeURIComponent(myRoomFingerprint)}` : '';
+  const joinUrl = `${window.location.origin}${window.location.pathname}?room=${currentRoomCode}${fingerprintParam}`;
   const qrApiUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(joinUrl)}&bgcolor=0f172a&color=f59e0b&margin=6`;
 
   if (qrImage) qrImage.src = qrApiUrl;
@@ -518,13 +1170,15 @@ function showRoomQRCode() {
 // HỆ THỐNG BIỂU CẢM ĐỘNG (LIVE REACTIONS)
 // ==========================================
 window.triggerReaction = function(emoji) {
+  if (!ALLOWED_REACTIONS.includes(emoji) || !currentRoomCode) return;
   const now = Date.now();
-  if (now - lastReactionTimestamp < 300) return;
+  // Mỗi biểu cảm tốn 1 tin trong hạn mức ntfy, nên giới hạn tần suất
+  if (now - lastReactionTimestamp < REACTION_COOLDOWN_MS) return;
   lastReactionTimestamp = now;
 
   sound.pop();
   spawnFloatingEmoji(emoji, 'Bạn');
-  sendAction('SEND_REACTION', { emoji, senderName: myName });
+  publishRaw(JSON.stringify({ t: 'REACT', s: myId, e: emoji }), { retries: 0 });
 };
 
 function spawnFloatingEmoji(emoji, senderName = '') {
@@ -539,8 +1193,8 @@ function spawnFloatingEmoji(emoji, senderName = '') {
   el.style.bottom = '80px';
 
   el.innerHTML = `
-    <span class="text-3xl sm:text-4xl filter drop-shadow-lg">${emoji}</span>
-    ${senderName && senderName !== 'Bạn' ? `<span class="text-[9px] font-bold text-slate-400 bg-slate-900/80 px-1.5 py-0.2 rounded-full border border-slate-700/60 mt-0.5">${senderName}</span>` : ''}
+    <span class="text-3xl sm:text-4xl filter drop-shadow-lg">${escapeHtml(emoji)}</span>
+    ${senderName && senderName !== 'Bạn' ? `<span class="text-[9px] font-bold text-slate-400 bg-slate-900/80 px-1.5 py-0.2 rounded-full border border-slate-700/60 mt-0.5">${escapeHtml(senderName)}</span>` : ''}
   `;
 
   canvas.appendChild(el);
@@ -690,13 +1344,14 @@ function startHostAuthoritativeTimer() {
     const remainingMs = serverState.turnDeadline - Date.now();
     if (remainingMs <= 0) {
       const activePlayer = serverState.players[serverState.turnIndex];
+      if (!activePlayer) return;
       sound.fail();
 
       if (serverState.currentQuestion) {
         addHostLog(`⏱️ <b>Hết giờ:</b> Kết thúc lượt biểu quyết`, { involvedIds: [activePlayer.id] });
         serverState.currentQuestion = null;
       } else {
-        addHostLog(`⏱️ <b>Hết giờ:</b> <span class="text-amber-400">${activePlayer.name}</span> bị bỏ lượt`, { involvedIds: [activePlayer.id] });
+        addHostLog(`⏱️ <b>Hết giờ:</b> <span class="text-amber-400">${escapeHtml(activePlayer.name)}</span> bị bỏ lượt`, { involvedIds: [activePlayer.id] });
       }
 
       advanceHostTurn();
@@ -765,178 +1420,619 @@ function renderLogsUI(logsData = null) {
 }
 
 // ==========================================
-// LOGIC CHỦ PHÒNG (HOST ENGINE)
+// GIAO THỨC TIN NHẮN TRÊN KÊNH PHÒNG
 // ==========================================
-function initHost(roomCode, playerName) {
-  if (roomWs) {
-    try { roomWs.close(); } catch (e) {}
-  }
-  if (heartbeatTimer) clearInterval(heartbeatTimer);
+// Mọi tin đều đi qua một topic ntfy công khai (ai biết mã phòng đều đọc được), nên:
+//  JOIN      người chơi -> chủ phòng (rõ): tên + khoá công khai ECDH của người chơi
+//  WELCOME   chủ phòng -> 1 người (ký ECDSA): khoá công khai chủ phòng + nhân vật của
+//            NGƯỜI KHÁC, mã hoá riêng cho người đó (không ai đọc được nhân vật của mình)
+//  REJECT    chủ phòng -> 1 người: từ chối vào phòng
+//  STATE     chủ phòng -> tất cả (ký ECDSA, nén): trạng thái công khai, có số phiên bản
+//  ACT       người chơi -> chủ phòng (mã hoá + xác thực bằng khoá chung): thao tác chơi
+//  AWAY      người chơi -> chủ phòng (mã hoá): tab đang đóng/tải lại
+//  HOST_AWAY chủ phòng -> tất cả (ký): tab của chủ phòng đang đóng/tải lại
+//  REACT     ai cũng gửi (rõ): biểu cảm, chỉ chấp nhận emoji trong danh sách
 
-  const cleanRoomCode = roomCode.trim().toUpperCase();
-  myId = 'host_' + Math.random().toString(36).substring(2, 9);
-  isHost = true;
-  currentRoomCode = cleanRoomCode;
+function isPublicCharacter(state, player) {
+  return state.state === 'ENDED' || player.hasGuessedCorrectly || player.isSpectator;
+}
 
-  setAuthButtonsLoading(true, 'CREATE', 'Đang tạo phòng...');
-
-  const topic = getRoomTopic(cleanRoomCode);
-  roomWs = new WebSocket(`${REALTIME_WS_ENDPOINT}/${topic}/ws`);
-
-  roomWs.onopen = () => {
-    setAuthButtonsLoading(false);
-    saveSession({ roomCode: cleanRoomCode, playerName, isHost: true, myId });
-
-    serverState = {
-      code: cleanRoomCode,
-      hostId: myId,
-      state: 'LOBBY',
-      turnIndex: 0,
-      currentThemeName: currentThemeName,
-      timerEnabled: hostTimerEnabled,
-      timerDuration: hostTimerDuration,
-      maxQuestionsEnabled: hostMaxQuestionsEnabled,
-      maxQuestionsCount: hostMaxQuestionsCount,
-      turnDeadline: null,
-      currentQuestion: null,
-      lastTurnResult: null,
-      finishCounter: 0,
-      players: [
-        {
-          id: myId,
-          name: playerName,
-          character: null,
-          hasGuessedCorrectly: false,
-          questionsAskedCount: 0,
-          finishRank: null,
-          isSpectator: false
-        }
-      ],
-      logs: []
-    };
-
-    addHostLog(`🏠 <b>Phòng [${cleanRoomCode}]</b> đã tạo bởi <span class="text-amber-400">${playerName}</span>`, { authorId: myId });
-
-    enterLobbyUI(cleanRoomCode, true);
-    broadcastHostState();
-
-    heartbeatTimer = setInterval(() => {
-      if (roomWs && roomWs.readyState === WebSocket.OPEN) {
-        roomWs.send(JSON.stringify({ type: 'PING' }));
-      }
-    }, 15000);
-  };
-
-  roomWs.onmessage = (event) => {
-    try {
-      const data = JSON.parse(event.data);
-      if (data.event === 'message') {
-        const msg = JSON.parse(data.message);
-        if (msg.senderId === myId) return; // Bỏ qua tin nhắn do chính mình gửi
-        handleClientAction(msg.senderId, msg);
-      }
-    } catch (e) {}
-  };
-
-  roomWs.onerror = () => {
-    setAuthButtonsLoading(false);
-    showToast('Lỗi kết nối máy chủ thời gian thực!');
+// withImages = false: bỏ link ảnh tự thêm khi trạng thái quá lớn so với giới hạn của ntfy
+function buildPublicState(full, logTail, withImages = true) {
+  const cq = full.currentQuestion;
+  return {
+    code: full.code,
+    hostId: full.hostId,
+    ver: full.ver,
+    sv: full.secretsVer,
+    now: Date.now(),
+    closed: !!full.closed,
+    state: full.state,
+    turnIndex: full.turnIndex,
+    currentThemeName: full.currentThemeName,
+    timerEnabled: full.timerEnabled,
+    timerDuration: full.timerDuration,
+    maxQuestionsEnabled: full.maxQuestionsEnabled,
+    maxQuestionsCount: full.maxQuestionsCount,
+    turnDeadline: full.turnDeadline,
+    currentQuestion: cq ? {
+      type: cq.type,
+      text: cq.text,
+      askedBy: cq.askedBy,
+      askedById: cq.askedById,
+      answers: cq.answers
+    } : null,
+    lastTurnResult: full.lastTurnResult,
+    kicked: full.kicked || [],
+    players: full.players.map(p => ({
+      id: p.id,
+      name: p.name,
+      character: isPublicCharacter(full, p) ? p.character : null,
+      img: withImages && p.img && isPublicCharacter(full, p) ? p.img : undefined,
+      hasGuessedCorrectly: p.hasGuessedCorrectly,
+      questionsAskedCount: p.questionsAskedCount || 0,
+      finishRank: p.finishRank,
+      isSpectator: p.isSpectator,
+      away: !!p.away
+    })),
+    logs: logTail === Infinity ? full.logs : (logTail > 0 ? full.logs.slice(-logTail) : [])
   };
 }
 
-function handleClientAction(senderPeerId, data) {
-  if (!serverState) return;
-  const { type, payload } = data;
+// Dựng dữ liệu hiển thị từ trạng thái công khai + bảng nhân vật (và ảnh tự thêm) bí mật của mình
+function buildViewState(pub, chars, amHost, logs, imgs) {
+  const lookup = (p) => {
+    if (p.character != null) return p.character;
+    if (pub.state === 'LOBBY') return null;
+    if (p.id === myId) return '???';
+    return (chars && chars[p.id]) || '...';
+  };
+  // Ảnh tự thêm: nhân vật đã lộ lấy từ trạng thái công khai, còn lại từ bảng bí mật (không bao giờ của mình).
+  // Trạng thái công khai quá lớn có thể thiếu ảnh: khi đó dùng ảnh bí mật nếu đúng là nhân vật đó.
+  const secretImage = (p) => (imgs && sanitizeImageUrl(imgs[p.id])) || null;
+  const lookupImage = (p) => {
+    if (p.character != null) {
+      return sanitizeImageUrl(p.img) || (chars && chars[p.id] === p.character ? secretImage(p) : null);
+    }
+    if (pub.state === 'LOBBY' || p.id === myId) return null;
+    return secretImage(p);
+  };
 
-  if (type === 'SEND_REACTION') {
-    spawnFloatingEmoji(payload.emoji, payload.senderName);
+  const cq = pub.currentQuestion;
+  const asker = cq ? pub.players.find(p => p.id === cq.askedById) : null;
+
+  return {
+    ...pub,
+    roomCode: pub.code,
+    isHost: amHost,
+    turnDeadline: pub.localDeadline !== undefined ? pub.localDeadline : pub.turnDeadline,
+    activePlayerId: pub.players[pub.turnIndex]?.id,
+    currentQuestion: cq ? {
+      ...cq,
+      actualCharacter: asker ? lookup(asker) : '...',
+      actualImage: asker ? lookupImage(asker) : null
+    } : null,
+    players: pub.players.map(p => ({
+      ...p,
+      isYou: p.id === myId,
+      character: lookup(p),
+      customImage: lookupImage(p)
+    })),
+    logs
+  };
+}
+
+
+function persistCurrentSession() {
+  if (leavingIntentionally) return;
+  if (isHost) persistHostSession();
+  else saveClientSession();
+}
+
+function stopRealtime() {
+  closeRoomSocket();
+  clearTimeout(clientJoinTimeoutTimer);
+  clientJoinTimeoutTimer = null;
+  clearTimeout(statePublishTimer);
+  statePublishTimer = null;
+  clearInterval(beaconRefreshTimer);
+  beaconRefreshTimer = null;
+  clearInterval(clientWatchdogTimer);
+  clientWatchdogTimer = null;
+  clearTimeout(clientSecretsCheckTimer);
+  clientSecretsCheckTimer = null;
+  if (hostAuthoritativeTimer) clearInterval(hostAuthoritativeTimer);
+  hostAuthoritativeTimer = null;
+  Object.values(hostAwayTimers).forEach(t => clearTimeout(t));
+  hostAwayTimers = {};
+  setStatusBanner('connection', null);
+  setStatusBanner('host', null);
+}
+
+// ==========================================
+// LOGIC CHỦ PHÒNG (HOST ENGINE)
+// ==========================================
+let hostIdentity = null;
+let hostExportedIdentity = null;
+let hostPeers = {};          // playerId -> { pk, key, lastSeq, lastJoinTs, lastAwayTs, cz }
+let hostKickedIds = [];
+let hostAwayTimers = {};
+let hostAwayBeaconSent = false;
+let statePublishTimer = null;
+let statePublishing = false;
+let statePublishPending = false;
+let beaconRefreshTimer = null;
+let preparedBeacon = null;
+let myRoomFingerprint = null;
+
+async function isRoomCodeInUse(code) {
+  try {
+    const res = await fetch(`${REALTIME_ENDPOINT}/${getRoomTopic(code)}/json?poll=1&since=30m`);
+    if (!res.ok) return false;
+    return (await res.text()).trim().length > 0;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function initHost(roomCode, playerName, restored = null) {
+  stopRealtime();
+
+  if (!isCryptoSupported()) {
+    showToast('Trình duyệt không hỗ trợ mã hoá (cần mở trang qua HTTPS).');
+    clearSession();
     return;
   }
 
-  if (type === 'RECONNECT_REQUEST') {
-    const existingPlayer = serverState.players.find(p => p.name === payload.name);
-    if (existingPlayer) {
-      existingPlayer.id = senderPeerId;
-      addHostLog(`⚡ <b class="text-emerald-400">${payload.name}</b> đã quay lại phòng`, { authorId: senderPeerId });
-      broadcastHostState();
-      return;
+  isHost = true;
+  myName = playerName;
+  setAuthButtonsLoading(true, 'CREATE', restored ? 'Đang khôi phục phòng...' : 'Đang tạo phòng...');
+
+  const canRestore = restored && restored.identity && restored.serverState && restored.myId;
+  try {
+    if (canRestore) {
+      currentRoomCode = restored.roomCode.trim().toUpperCase();
+      myId = restored.myId;
+      hostIdentity = await importIdentity(restored.identity);
+      hostExportedIdentity = restored.identity;
+      serverState = restored.serverState;
+      hostKickedIds = restored.kicked || [];
+      lastNtfyMessageId = restored.lastMsgId || null;
+      hostPeers = {};
+      for (const [id, info] of Object.entries(restored.peers || {})) {
+        hostPeers[id] = {
+          pk: info.pk,
+          key: await deriveSharedKey(hostIdentity.ecdhPriv, info.pk),
+          lastSeq: info.lastSeq || 0,
+          lastJoinTs: info.lastJoinTs || 0,
+          lastAwayTs: info.lastAwayTs || 0,
+          cz: !!info.cz
+        };
+      }
+    } else {
+      let code = roomCode.trim().toUpperCase();
+      for (let i = 0; i < 5 && await isRoomCodeInUse(code); i++) {
+        code = generateRoomCode();
+      }
+      currentRoomCode = code;
+      myId = randomId('host');
+      hostIdentity = await generateIdentity(true);
+      hostExportedIdentity = await exportIdentity(hostIdentity);
+      hostPeers = {};
+      hostKickedIds = [];
+      lastNtfyMessageId = null;
+
+      serverState = {
+        code: currentRoomCode,
+        hostId: myId,
+        ver: 0,
+        secretsVer: 0,
+        state: 'LOBBY',
+        turnIndex: 0,
+        currentThemeName: currentThemeName,
+        timerEnabled: hostTimerEnabled,
+        timerDuration: hostTimerDuration,
+        maxQuestionsEnabled: hostMaxQuestionsEnabled,
+        maxQuestionsCount: hostMaxQuestionsCount,
+        turnDeadline: null,
+        currentQuestion: null,
+        lastTurnResult: null,
+        finishCounter: 0,
+        kicked: [],
+        players: [
+          {
+            id: myId,
+            name: playerName,
+            character: null,
+            hasGuessedCorrectly: false,
+            questionsAskedCount: 0,
+            finishRank: null,
+            isSpectator: false
+          }
+        ],
+        logs: []
+      };
+
+      addHostLog(`🏠 <b>Phòng [${escapeHtml(currentRoomCode)}]</b> đã tạo bởi <span class="text-amber-400">${escapeHtml(playerName)}</span>`, { authorId: myId });
     }
+    myRoomFingerprint = await keyFingerprint(hostIdentity.signPub);
+  } catch (e) {
+    console.error('Không khởi tạo được phòng:', e);
+    setAuthButtonsLoading(false);
+    showToast('Không khởi tạo được phòng, vui lòng thử lại!');
+    clearSession();
+    return;
   }
 
-  if (type === 'JOIN_REQUEST') {
-    const isMidGame = serverState.state !== 'LOBBY';
-    const isSpectator = isMidGame;
+  hostTimerEnabled = !!serverState.timerEnabled;
+  hostTimerDuration = serverState.timerDuration || hostTimerDuration;
+  hostMaxQuestionsEnabled = !!serverState.maxQuestionsEnabled;
+  hostMaxQuestionsCount = serverState.maxQuestionsCount || hostMaxQuestionsCount;
+  persistHostSession();
 
-    const existingIdx = serverState.players.findIndex(p => p.id === senderPeerId);
-    if (existingIdx === -1) {
-      serverState.players.push({
-        id: senderPeerId,
-        name: payload.name || `Người chơi ${serverState.players.length + 1}`,
+  connectRoomSocket({
+    since: canRestore ? lastNtfyMessageId : null,
+    onOpen: (isReconnect) => {
+      if (!isReconnect) {
+        setAuthButtonsLoading(false);
+        enterLobbyUI(currentRoomCode, true);
+        syncHostSettingsUI();
+        if (serverState.state === 'PLAYING') startHostAuthoritativeTimer();
+        startBeaconRefresh();
+        broadcastHostState();
+      } else if (hostAwayBeaconSent) {
+        hostAwayBeaconSent = false;
+        broadcastHostState();
+      }
+    },
+    onMessage: handleHostMessage
+  });
+}
+
+function syncHostSettingsUI() {
+  const toggleTurnTimer = document.getElementById('toggle-turn-timer');
+  const timerOptionsContainer = document.getElementById('timer-options-container');
+  const toggleMaxQuestions = document.getElementById('toggle-max-questions');
+  const maxQuestionsOptionsContainer = document.getElementById('max-questions-options-container');
+  if (toggleTurnTimer) toggleTurnTimer.checked = hostTimerEnabled;
+  if (timerOptionsContainer) {
+    timerOptionsContainer.classList.toggle('opacity-40', !hostTimerEnabled);
+    timerOptionsContainer.classList.toggle('pointer-events-none', !hostTimerEnabled);
+  }
+  if (toggleMaxQuestions) toggleMaxQuestions.checked = hostMaxQuestionsEnabled;
+  if (maxQuestionsOptionsContainer) {
+    maxQuestionsOptionsContainer.classList.toggle('opacity-40', !hostMaxQuestionsEnabled);
+    maxQuestionsOptionsContainer.classList.toggle('pointer-events-none', !hostMaxQuestionsEnabled);
+  }
+  updateTimerPillsUI();
+  updateMaxQuestionsPillsUI();
+}
+
+function persistHostSession() {
+  if (!isHost || !serverState || !hostExportedIdentity || leavingIntentionally) return;
+  const peers = {};
+  Object.entries(hostPeers).forEach(([id, p]) => {
+    peers[id] = { pk: p.pk, lastSeq: p.lastSeq, lastJoinTs: p.lastJoinTs, lastAwayTs: p.lastAwayTs, cz: p.cz };
+  });
+  saveSession({
+    roomCode: currentRoomCode,
+    playerName: myName,
+    isHost: true,
+    myId,
+    identity: hostExportedIdentity,
+    serverState,
+    peers,
+    kicked: hostKickedIds,
+    lastMsgId: lastNtfyMessageId
+  });
+}
+
+async function handleHostMessage(msg, meta) {
+  if (!serverState || !isValidId(msg.s) || msg.s === myId) return;
+
+  if (msg.t === 'JOIN') return hostHandleJoin(msg);
+  if (msg.t === 'ACT') return hostHandleAct(msg);
+  if (msg.t === 'AWAY') return hostHandleAway(msg);
+  if (msg.t === 'REACT') return handleReactionMessage(msg, meta);
+}
+
+function hostReject(targetId, reason) {
+  const body = { t: 'REJECT', s: myId, to: targetId, reason };
+  signString(hostIdentity.signPriv, `REJECT|${currentRoomCode}|${targetId}|${reason}`)
+    .then(sig => publishRaw(JSON.stringify({ ...body, sig }), { retries: 1 }));
+}
+
+function renamePlayerId(oldId, newId) {
+  const player = serverState.players.find(p => p.id === oldId);
+  if (player) player.id = newId;
+  const cq = serverState.currentQuestion;
+  if (cq) {
+    if (cq.askedById === oldId) cq.askedById = newId;
+    if (cq.answers && cq.answers[oldId] !== undefined) {
+      cq.answers[newId] = cq.answers[oldId];
+      delete cq.answers[oldId];
+    }
+  }
+  delete hostPeers[oldId];
+  clearTimeout(hostAwayTimers[oldId]);
+  delete hostAwayTimers[oldId];
+}
+
+async function hostHandleJoin(msg) {
+  const id = msg.s;
+  if (typeof msg.pk !== 'string' || msg.pk.length > 200) return;
+  const ts = typeof msg.ts === 'number' ? msg.ts : 0;
+
+  if (hostKickedIds.includes(id)) {
+    hostReject(id, 'kicked');
+    return;
+  }
+
+  const name = cleanText(msg.name, MAX_NAME_LEN) || `Người chơi ${serverState.players.length + 1}`;
+  let peer = hostPeers[id];
+  let player = serverState.players.find(p => p.id === id);
+  let changed = false;
+
+  if (peer) {
+    if (peer.pk !== msg.pk) {
+      console.warn('JOIN mang khoá khác với người chơi đã đăng ký, bỏ qua:', id);
+      return;
+    }
+    if (ts <= peer.lastJoinTs) return; // tin cũ được phát lại
+  } else {
+    if (player) return; // id trùng với chủ phòng
+
+    const sameName = serverState.players.find(p => p.name.toLowerCase() === name.toLowerCase());
+    if (sameName) {
+      // Chỉ cho nhận lại chỗ của người chơi đã mất kết nối (vd. đóng tab rồi mở lại)
+      if (sameName.away && sameName.id !== serverState.hostId) {
+        renamePlayerId(sameName.id, id);
+        player = sameName;
+        changed = true;
+      } else {
+        hostReject(id, 'name');
+        return;
+      }
+    }
+
+    let key;
+    try {
+      key = await deriveSharedKey(hostIdentity.ecdhPriv, msg.pk);
+    } catch (e) {
+      console.warn('Khoá công khai không hợp lệ:', e);
+      return;
+    }
+    peer = hostPeers[id] = { pk: msg.pk, key, lastSeq: 0, lastJoinTs: 0, lastAwayTs: 0, cz: false };
+
+    if (!player) {
+      const isSpectator = serverState.state !== 'LOBBY';
+      player = {
+        id,
+        name,
         character: isSpectator ? 'Khán giả' : null,
         hasGuessedCorrectly: isSpectator,
         questionsAskedCount: 0,
         finishRank: null,
-        isSpectator: isSpectator
-      });
-
+        isSpectator
+      };
+      serverState.players.push(player);
       sound.pop();
       if (isSpectator) {
-        addHostLog(`👀 <b class="text-sky-400">${payload.name}</b> vào xem trận đấu`, { authorId: senderPeerId });
+        addHostLog(`👀 <b class="text-sky-400">${escapeHtml(name)}</b> vào xem trận đấu`, { authorId: id });
       } else {
-        addHostLog(`👋 <b class="text-amber-400">${payload.name}</b> đã tham gia phòng`, { authorId: senderPeerId });
+        addHostLog(`👋 <b class="text-amber-400">${escapeHtml(name)}</b> đã tham gia phòng`, { authorId: id });
       }
+      changed = true;
+    }
+  }
+
+  peer.lastJoinTs = ts;
+  peer.cz = !!msg.cz;
+  clearTimeout(hostAwayTimers[id]);
+  delete hostAwayTimers[id];
+
+  if (player.away) {
+    player.away = false;
+    addHostLog(`⚡ <b class="text-emerald-400">${escapeHtml(player.name)}</b> đã quay lại phòng`, { authorId: id });
+    changed = true;
+  }
+
+  if (!msg.hk || msg.sv !== serverState.secretsVer) {
+    await hostSendWelcome(id);
+  }
+
+  if (changed) broadcastHostState();
+  else if (msg.ver !== serverState.ver) scheduleStatePublish();
+}
+
+function buildSecretsFor(viewerId) {
+  const chars = {};
+  serverState.players.forEach(p => {
+    if (p.id === viewerId || !p.character || isPublicCharacter(serverState, p)) return;
+    chars[p.id] = p.character;
+  });
+  return chars;
+}
+
+// Ảnh tự thêm đi cùng đúng những nhân vật trong buildSecretsFor (không bao giờ có ảnh của người nhận)
+function buildSecretImagesFor(viewerId) {
+  const imgs = {};
+  serverState.players.forEach(p => {
+    if (p.id === viewerId || !p.character || !p.img || isPublicCharacter(serverState, p)) return;
+    imgs[p.id] = p.img;
+  });
+  return imgs;
+}
+
+async function hostSendWelcome(targetId) {
+  const peer = hostPeers[targetId];
+  if (!peer) return false;
+  const sv = serverState.secretsVer;
+  const chars = buildSecretsFor(targetId);
+  const imgs = buildSecretImagesFor(targetId);
+  const he = hostIdentity.ecdhPub;
+  const hs = hostIdentity.signPub;
+  for (;;) {
+    const ids = Object.keys(imgs);
+    const enc = await encryptJson(peer.key, ids.length ? { chars, imgs } : { chars }, cipherContext('h2c', targetId));
+    const sig = await signString(hostIdentity.signPriv, `WELCOME|${currentRoomCode}|${targetId}|${he}|${hs}|${sv}|${enc.iv}|${enc.ct}`);
+    const body = JSON.stringify({ t: 'WELCOME', s: myId, to: targetId, he, hs, sv, iv: enc.iv, ct: enc.ct, sig });
+    if (byteLength(body) <= MAX_MESSAGE_BYTES || ids.length === 0) return publishRaw(body);
+    // Quá giới hạn tin nhắn: bỏ bớt ảnh tự thêm (link dài nhất trước), nhân vật thì luôn gửi đủ
+    const longest = ids.reduce((a, b) => (imgs[a].length >= imgs[b].length ? a : b));
+    delete imgs[longest];
+  }
+}
+
+function hostDistributeSecrets() {
+  serverState.secretsVer = (serverState.secretsVer || 0) + 1;
+  serverState.players.forEach(p => {
+    if (p.id !== myId && hostPeers[p.id] && !p.away) hostSendWelcome(p.id);
+  });
+}
+
+async function hostHandleAct(msg) {
+  const peer = hostPeers[msg.s];
+  if (!peer) return;
+
+  let body;
+  try {
+    body = await decryptJson(peer.key, msg, cipherContext('c2h', msg.s));
+  } catch (e) {
+    console.warn('Từ chối thao tác không xác thực được từ', msg.s);
+    return;
+  }
+  if (!body || typeof body.n !== 'number' || body.n <= peer.lastSeq) return;
+  peer.lastSeq = body.n;
+
+  handleClientAction(msg.s, body);
+}
+
+async function hostHandleAway(msg) {
+  const peer = hostPeers[msg.s];
+  if (!peer) return;
+
+  let body;
+  try {
+    body = await decryptJson(peer.key, msg, cipherContext('away', msg.s));
+  } catch (e) {
+    return;
+  }
+  const ts = body && body.ts;
+  if (typeof ts !== 'number' || ts <= peer.lastAwayTs || ts <= peer.lastJoinTs) return;
+  if (Math.abs(Date.now() - ts) > 90000) return;
+  peer.lastAwayTs = ts;
+
+  scheduleAwayCheck(msg.s);
+}
+
+function scheduleAwayCheck(playerId) {
+  clearTimeout(hostAwayTimers[playerId]);
+  hostAwayTimers[playerId] = setTimeout(() => {
+    delete hostAwayTimers[playerId];
+    markPlayerAway(playerId);
+  }, AWAY_GRACE_MS);
+}
+
+function markPlayerAway(playerId) {
+  if (!serverState) return;
+  const player = serverState.players.find(p => p.id === playerId);
+  if (!player || player.away) return;
+
+  player.away = true;
+  addHostLog(`🔌 <b class="text-slate-400">${escapeHtml(player.name)}</b> mất kết nối.`);
+
+  if (serverState.state === 'PLAYING') {
+    const activePlayer = serverState.players[serverState.turnIndex];
+    if (serverState.currentQuestion) {
+      if (serverState.currentQuestion.askedById === playerId) {
+        serverState.currentQuestion = null;
+        advanceHostTurn();
+      } else {
+        delete serverState.currentQuestion.answers[playerId];
+        checkPendingVoteCompletion();
+      }
+    } else if (activePlayer && activePlayer.id === playerId) {
+      advanceHostTurn();
+    }
+  }
+
+  broadcastHostState();
+}
+
+function removePlayer(targetId, logHtml) {
+  const idx = serverState.players.findIndex(p => p.id === targetId);
+  if (idx === -1 || targetId === serverState.hostId) return;
+
+  const wasActive = serverState.state === 'PLAYING' && idx === serverState.turnIndex;
+  serverState.players.splice(idx, 1);
+  delete hostPeers[targetId];
+  clearTimeout(hostAwayTimers[targetId]);
+  delete hostAwayTimers[targetId];
+  addHostLog(logHtml);
+
+  const total = serverState.players.length;
+  if (idx < serverState.turnIndex) serverState.turnIndex--;
+  if (serverState.turnIndex >= total) serverState.turnIndex = 0;
+
+  if (serverState.state === 'PLAYING') {
+    const cq = serverState.currentQuestion;
+    if (cq && cq.askedById === targetId) {
+      serverState.currentQuestion = null;
+      serverState.turnIndex = (idx - 1 + total) % total;
+      advanceHostTurn();
+    } else if (cq) {
+      delete cq.answers[targetId];
+      checkPendingVoteCompletion();
+    } else if (wasActive) {
+      serverState.turnIndex = (idx - 1 + total) % total;
+      advanceHostTurn();
     }
 
+    const activeMainPlayers = serverState.players.filter(p => !p.isSpectator);
+    if (serverState.state === 'PLAYING' && activeMainPlayers.length < 2) {
+      serverState.state = 'LOBBY';
+      serverState.currentQuestion = null;
+      serverState.turnDeadline = null;
+      addHostLog(`⚠️ Phòng không đủ người chơi, trở về sảnh chờ.`);
+    }
+  }
+}
+
+function handleClientAction(senderId, data) {
+  if (!serverState || !data) return;
+  const { type } = data;
+  const payload = data.payload || {};
+  const sender = serverState.players.find(p => p.id === senderId);
+  if (!sender) return;
+
+  const activePlayer = serverState.players[serverState.turnIndex];
+
+  if (type === 'LEAVE') {
+    removePlayer(senderId, `🚶 <b class="text-slate-400">${escapeHtml(sender.name)}</b> đã rời phòng.`);
     broadcastHostState();
+    return;
   }
 
   if (type === 'KICK_PLAYER') {
-    if (senderPeerId !== serverState.hostId) return;
+    if (senderId !== serverState.hostId) return;
     const targetId = payload.targetId;
-    if (targetId === serverState.hostId) return;
-
     const targetPlayer = serverState.players.find(p => p.id === targetId);
-    if (!targetPlayer) return;
+    if (!targetPlayer || targetId === serverState.hostId) return;
 
-    publishRealtimeMessage(currentRoomCode, {
-      senderId: myId,
-      targetId: targetId,
-      type: 'KICKED',
-      message: 'Bạn đã bị Chủ phòng mời ra khỏi phòng!'
-    });
-
-    serverState.players = serverState.players.filter(p => p.id !== targetId);
-    addHostLog(`🚪 Chủ phòng đã mời <b class="text-rose-400">${targetPlayer.name}</b> ra ngoài.`);
-
-    if (serverState.state === 'PLAYING') {
-      if (serverState.turnIndex >= serverState.players.length) {
-        serverState.turnIndex = 0;
-      }
-
-      if (serverState.currentQuestion) {
-        if (serverState.currentQuestion.askedById === targetId) {
-          serverState.currentQuestion = null;
-          advanceHostTurn();
-        } else {
-          delete serverState.currentQuestion.answers[targetId];
-          checkPendingVoteCompletion();
-        }
-      }
-
-      const activeMainPlayers = serverState.players.filter(p => !p.isSpectator);
-      if (activeMainPlayers.length < 2) {
-        serverState.state = 'LOBBY';
-        serverState.currentQuestion = null;
-        addHostLog(`⚠️ Phòng không đủ người chơi, trở về sảnh chờ.`);
-      }
-    }
-
+    hostKickedIds = [...hostKickedIds.filter(id => id !== targetId), targetId].slice(-30);
+    serverState.kicked = hostKickedIds.slice(-10);
+    removePlayer(targetId, `🚪 Chủ phòng đã mời <b class="text-rose-400">${escapeHtml(targetPlayer.name)}</b> ra ngoài.`);
     broadcastHostState();
+    return;
   }
 
+  if (serverState.state !== 'PLAYING' || !activePlayer) return;
+
   if (type === 'ASK_QUESTION') {
-    const activePlayer = serverState.players[serverState.turnIndex];
-    if (activePlayer.id !== senderPeerId || activePlayer.isSpectator) return;
+    if (activePlayer.id !== senderId || activePlayer.isSpectator || serverState.currentQuestion) return;
+    const question = cleanText(payload.question, MAX_QUESTION_LEN);
+    if (!question) return;
 
     if (serverState.maxQuestionsEnabled && activePlayer.questionsAskedCount >= serverState.maxQuestionsCount) {
       return;
@@ -946,49 +2042,50 @@ function handleClientAction(senderPeerId, data) {
 
     serverState.currentQuestion = {
       type: 'QUESTION',
-      text: payload.question,
+      text: question,
       askedBy: activePlayer.name,
       askedById: activePlayer.id,
       actualCharacter: activePlayer.character,
       answers: {}
     };
     resetTurnTimerDeadline();
-    addHostLog(`❓ <b class="text-amber-400">${activePlayer.name}</b> hỏi: "${payload.question}"`, { authorId: activePlayer.id });
+    addHostLog(`❓ <b class="text-amber-400">${escapeHtml(activePlayer.name)}</b> hỏi: "${escapeHtml(question)}"`, { authorId: activePlayer.id });
     broadcastHostState();
   }
 
   if (type === 'MAKE_GUESS') {
-    const activePlayer = serverState.players[serverState.turnIndex];
-    if (activePlayer.id !== senderPeerId || serverState.state !== 'PLAYING' || activePlayer.isSpectator) return;
+    if (activePlayer.id !== senderId || activePlayer.isSpectator || serverState.currentQuestion) return;
+    const guess = cleanText(payload.guessedName, MAX_GUESS_LEN);
+    if (!guess) return;
 
     activePlayer.questionsAskedCount = (activePlayer.questionsAskedCount || 0) + 1;
 
     serverState.currentQuestion = {
       type: 'GUESS',
-      text: payload.guessedName,
+      text: guess,
       askedBy: activePlayer.name,
       askedById: activePlayer.id,
       actualCharacter: activePlayer.character,
       answers: {}
     };
     resetTurnTimerDeadline();
-    addHostLog(`🎯 <b class="text-amber-400">${activePlayer.name}</b> đoán mình là: <b class="text-white">"${payload.guessedName}"</b>!`, { authorId: activePlayer.id });
+    addHostLog(`🎯 <b class="text-amber-400">${escapeHtml(activePlayer.name)}</b> đoán mình là: <b class="text-white">"${escapeHtml(guess)}"</b>!`, { authorId: activePlayer.id });
     broadcastHostState();
   }
 
   if (type === 'SUBMIT_ANSWER') {
-    if (!serverState.currentQuestion) return;
-    const activePlayer = serverState.players[serverState.turnIndex];
-    if (activePlayer.id === senderPeerId) return;
+    const cq = serverState.currentQuestion;
+    if (!cq || activePlayer.id === senderId || sender.isSpectator) return;
+    const allowed = cq.type === 'GUESS' ? GUESS_ANSWERS : QUESTION_ANSWERS;
+    if (!allowed.includes(payload.answer)) return;
 
-    serverState.currentQuestion.answers[senderPeerId] = payload.answer;
+    cq.answers[senderId] = payload.answer;
     checkPendingVoteCompletion();
     broadcastHostState();
   }
 
   if (type === 'NEXT_TURN') {
-    const activePlayer = serverState.players[serverState.turnIndex];
-    if (activePlayer.id === senderPeerId || serverState.hostId === senderPeerId) {
+    if (activePlayer.id === senderId || serverState.hostId === senderId) {
       serverState.currentQuestion = null;
       advanceHostTurn();
       broadcastHostState();
@@ -999,8 +2096,9 @@ function handleClientAction(senderPeerId, data) {
 function checkPendingVoteCompletion() {
   if (!serverState || !serverState.currentQuestion) return;
   const activePlayer = serverState.players[serverState.turnIndex];
-  
-  const votersNeeded = serverState.players.filter(p => p.id !== activePlayer.id && !p.isSpectator);
+  if (!activePlayer) return;
+
+  const votersNeeded = serverState.players.filter(p => p.id !== activePlayer.id && !p.isSpectator && !p.away);
   const answeredKeys = Object.keys(serverState.currentQuestion.answers).filter(id => {
     return votersNeeded.some(v => v.id === id);
   });
@@ -1017,8 +2115,8 @@ function checkPendingVoteCompletion() {
         activePlayer.finishRank = serverState.finishCounter;
 
         sound.victory(activePlayer.character);
-        addHostLog(`🎉 <b>CHÍNH XÁC:</b> <b class="text-amber-400">${activePlayer.name}</b> đã tìm ra <b class="text-emerald-300">"${activePlayer.character}"</b>!`, { authorId: activePlayer.id });
-        
+        addHostLog(`🎉 <b>CHÍNH XÁC:</b> <b class="text-amber-400">${escapeHtml(activePlayer.name)}</b> đã tìm ra <b class="text-emerald-300">"${escapeHtml(activePlayer.character)}"</b>!`, { authorId: activePlayer.id });
+
         const activeMainPlayers = serverState.players.filter(p => !p.isSpectator);
         if (activeMainPlayers.every(p => p.hasGuessedCorrectly)) {
           serverState.state = 'ENDED';
@@ -1027,13 +2125,16 @@ function checkPendingVoteCompletion() {
         }
       } else {
         sound.fail();
-        addHostLog(`❌ <b>CHƯA ĐÚNG:</b> Câu đoán "${serverState.currentQuestion.text}" không chính xác.`, { authorId: activePlayer.id });
+        addHostLog(`❌ <b>CHƯA ĐÚNG:</b> Câu đoán "${escapeHtml(serverState.currentQuestion.text)}" không chính xác.`, { authorId: activePlayer.id });
       }
 
+      // Chỉ lộ tên nhân vật khi đoán đúng; đoán sai thì người đoán vẫn chưa được biết
       serverState.lastTurnResult = {
         type: 'GUESS',
         askedBy: activePlayer.name,
-        question: `Đoán: "${serverState.currentQuestion.text}" (Nhân vật: ${activePlayer.character})`,
+        question: isGuessedRight
+          ? `Đoán: "${serverState.currentQuestion.text}" (Nhân vật: ${activePlayer.character})`
+          : `Đoán: "${serverState.currentQuestion.text}"`,
         answers: { ...serverState.currentQuestion.answers }
       };
     } else {
@@ -1042,11 +2143,11 @@ function checkPendingVoteCompletion() {
         const voter = serverState.players.find(p => p.id === id);
         const ans = serverState.currentQuestion.answers[id];
         const ansText = ans === 'YES' ? '<b class="text-emerald-400">CÓ</b>' : (ans === 'NO' ? '<b class="text-rose-400">KHÔNG</b>' : '<b class="text-slate-400">KHÔNG RÕ</b>');
-        return `${voter ? voter.name : 'Người chơi'}: ${ansText}`;
+        return `${voter ? escapeHtml(voter.name) : 'Người chơi'}: ${ansText}`;
       }).join(', ');
 
-      addHostLog(`🗳️ <b>Kết quả [${activePlayer.name}]:</b> ${summary}`, { authorId: activePlayer.id, involvedIds: answeredKeys });
-      
+      addHostLog(`🗳️ <b>Kết quả [${escapeHtml(activePlayer.name)}]:</b> ${summary}`, { authorId: activePlayer.id, involvedIds: answeredKeys });
+
       serverState.lastTurnResult = {
         type: 'QUESTION',
         askedBy: activePlayer.name,
@@ -1065,140 +2166,531 @@ function advanceHostTurn() {
   const totalPlayers = serverState.players.length;
   if (totalPlayers === 0) return;
 
+  const isSkipped = (p) => p.hasGuessedCorrectly || p.isSpectator || p.away;
+
   do {
     serverState.turnIndex = (serverState.turnIndex + 1) % totalPlayers;
     attempts++;
-  } while ((serverState.players[serverState.turnIndex].hasGuessedCorrectly || serverState.players[serverState.turnIndex].isSpectator) && attempts < totalPlayers);
+  } while (isSkipped(serverState.players[serverState.turnIndex]) && attempts < totalPlayers);
 
   const nextPlayer = serverState.players[serverState.turnIndex];
   resetTurnTimerDeadline();
 
-  if (nextPlayer && serverState.state === 'PLAYING' && !nextPlayer.isSpectator && !nextPlayer.hasGuessedCorrectly) {
-    addHostLog(`👉 <b>Lượt tiếp theo:</b> <b class="text-amber-400">${nextPlayer.name}</b>`, { authorId: nextPlayer.id });
+  if (nextPlayer && serverState.state === 'PLAYING' && !isSkipped(nextPlayer)) {
+    addHostLog(`👉 <b>Lượt tiếp theo:</b> <b class="text-amber-400">${escapeHtml(nextPlayer.name)}</b>`, { authorId: nextPlayer.id });
   }
 }
 
+function renderHostView() {
+  const pub = buildPublicState(serverState, Infinity);
+  const chars = {};
+  const imgs = {};
+  serverState.players.forEach(p => {
+    if (p.character) chars[p.id] = p.character;
+    if (p.img) imgs[p.id] = p.img;
+  });
+  renderGameState(buildViewState(pub, chars, true, serverState.logs, imgs));
+}
+
+// Mỗi thay đổi: tăng số phiên bản, vẽ lại ngay trên máy chủ phòng,
+// còn việc gửi đi được gom lại (nhiều thay đổi liên tiếp chỉ tốn 1 tin nhắn).
 function broadcastHostState() {
   if (!serverState) return;
+  serverState.ver = (serverState.ver || 0) + 1;
+  stateRetryCount = 0;
+  if (serverState.logs.length > 200) serverState.logs = serverState.logs.slice(-200);
+  renderHostView();
+  persistHostSession();
+  scheduleStatePublish();
+}
 
-  renderGameState({
-    ...serverState,
-    roomCode: serverState.code,
-    isHost: true,
-    activePlayerId: serverState.players[serverState.turnIndex]?.id,
-    players: serverState.players.map(p => ({
-      ...p,
-      isYou: p.id === myId,
-      character: (p.id === myId && !p.hasGuessedCorrectly && serverState.state !== 'ENDED' && !p.isSpectator) ? '???' : p.character
-    }))
-  });
+let statePublishDueAt = 0;
+let stateRetryCount = 0;
+const STATE_RETRY_DELAYS = [5000, 15000, 30000, 60000];
 
-  publishRealtimeMessage(currentRoomCode, {
-    senderId: myId,
-    type: 'STATE_UPDATE',
-    payload: serverState
-  });
+function scheduleStatePublish(delay = BROADCAST_DEBOUNCE_MS) {
+  const dueAt = Date.now() + delay;
+  if (statePublishTimer) {
+    if (dueAt >= statePublishDueAt) return; // đã có lần gửi sớm hơn, sẽ gửi bản mới nhất
+    clearTimeout(statePublishTimer);
+  }
+  statePublishDueAt = dueAt;
+  statePublishTimer = setTimeout(runStatePublish, delay);
+}
+
+async function runStatePublish() {
+  statePublishTimer = null;
+  if (statePublishing) {
+    statePublishPending = true;
+    return;
+  }
+  statePublishing = true;
+  let ok = false;
+  try {
+    ok = await publishStateNow();
+  } catch (e) {
+    console.error('Không gửi được trạng thái:', e);
+  } finally {
+    statePublishing = false;
+  }
+  if (statePublishPending) {
+    statePublishPending = false;
+    scheduleStatePublish(0);
+  } else if (ok) {
+    stateRetryCount = 0;
+  } else if (stateRetryCount < STATE_RETRY_DELAYS.length) {
+    // Gửi lại bản mới nhất sau một lúc, để người chơi không bị kẹt ở trạng thái cũ
+    scheduleStatePublish(STATE_RETRY_DELAYS[stateRetryCount++]);
+  }
+}
+
+async function publishStateNow() {
+  if (!serverState || !hostIdentity) return false;
+  const peers = serverState.players.filter(p => p.id !== myId).map(p => hostPeers[p.id]).filter(Boolean);
+  const compress = canCompress && peers.every(p => p.cz);
+
+  // Quá lớn thì bớt nhật ký trước (vẫn giữ vài dòng mới nhất), rồi bỏ ảnh tự thêm của các
+  // nhân vật đã lộ (người chơi vẫn còn ảnh nhận riêng lúc chia), bất đắc dĩ mới bỏ hết nhật ký
+  const hasPublicImages = serverState.players.some(p => p.img && isPublicCharacter(serverState, p));
+  const attempts = [
+    ...(hasPublicImages ? STATE_LOG_TAILS.filter(tail => tail > 0).map(tail => [tail, true]) : []),
+    ...STATE_LOG_TAILS.map(tail => [tail, false])
+  ];
+  for (const [tail, withImages] of attempts) {
+    const json = JSON.stringify(buildPublicState(serverState, tail, withImages));
+    const z = compress ? 1 : 0;
+    const d = compress ? await deflateToB64(json) : json;
+    const sig = await signString(hostIdentity.signPriv, `STATE|${currentRoomCode}|${z}|${d}`);
+    const body = JSON.stringify({ t: 'STATE', s: myId, z, d, sig });
+    if (byteLength(body) <= MAX_MESSAGE_BYTES) return publishRaw(body);
+  }
+  console.error('Trạng thái phòng quá lớn để gửi qua ntfy.');
+  warnPublishProblem('Phòng quá đông, không gửi được trạng thái!');
+  return false;
+}
+
+// Chuẩn bị sẵn tin báo "đang rời" vì khi trang đóng không kịp chạy mã hoá bất đồng bộ
+function startBeaconRefresh() {
+  const refresh = async () => {
+    try {
+      const ts = Date.now();
+      if (isHost && hostIdentity) {
+        const sig = await signString(hostIdentity.signPriv, `HOST_AWAY|${currentRoomCode}|${ts}`);
+        preparedBeacon = JSON.stringify({ t: 'HOST_AWAY', s: myId, ts, sig });
+      } else if (!isHost && clientHostKeys) {
+        const enc = await encryptJson(clientHostKeys.key, { ts }, cipherContext('away', myId));
+        preparedBeacon = JSON.stringify({ t: 'AWAY', s: myId, iv: enc.iv, ct: enc.ct });
+      }
+    } catch (e) {
+      console.warn('Không chuẩn bị được tin báo rời:', e);
+    }
+  };
+  clearInterval(beaconRefreshTimer);
+  refresh();
+  beaconRefreshTimer = setInterval(refresh, BEACON_REFRESH_MS);
+}
+
+function handlePageHide() {
+  if (leavingIntentionally || !preparedBeacon || !currentRoomCode) return;
+  if (isHost && !serverState) return;
+  if (!isHost && !clientJoined) return;
+  publishBeacon(preparedBeacon);
+  if (isHost) hostAwayBeaconSent = true;
+}
+
+function handlePageShow(event) {
+  if (!event.persisted || !currentRoomCode) return;
+  reconnectSocketNowIfNeeded();
+  if (isHost && hostAwayBeaconSent) {
+    hostAwayBeaconSent = false;
+    broadcastHostState();
+  } else if (!isHost && clientJoined) {
+    sendJoin();
+  }
 }
 
 // ==========================================
 // LOGIC THÀNH VIÊN (CLIENT ENGINE)
 // ==========================================
-function initClient(roomCode, playerName, isReconnect = false) {
-  if (roomWs) {
-    try { roomWs.close(); } catch (e) {}
+let clientIdentity = null;
+let clientExportedIdentity = null;
+let clientHostKeys = null;     // { he, hs, key, verifyKey }
+let clientSecrets = { sv: -1, chars: {} };
+let clientLastVer = 0;
+let clientLastPublicState = null;
+let clientLogs = [];
+let clientJoined = false;
+let clientLastJoinSentAt = 0;
+let clientLastStateAt = 0;
+let clientSeq = 0;
+let clientPendingState = null;
+let clientWatchdogTimer = null;
+let clientSecretsCheckTimer = null;
+let clientHostAwaySince = 0;
+let expectedHostFingerprint = null;
+
+async function initClient(roomCode, playerName, restored = null) {
+  stopRealtime();
+
+  if (!isCryptoSupported()) {
+    showToast('Trình duyệt không hỗ trợ mã hoá (cần mở trang qua HTTPS).');
+    clearSession();
+    return;
   }
-  if (clientJoinTimeoutTimer) clearTimeout(clientJoinTimeoutTimer);
-  if (heartbeatTimer) clearInterval(heartbeatTimer);
 
-  const cleanRoomCode = roomCode.trim().toUpperCase();
-  myId = myId || ('user_' + Math.random().toString(36).substring(2, 9));
   isHost = false;
-  currentRoomCode = cleanRoomCode;
+  myName = playerName;
+  currentRoomCode = roomCode.trim().toUpperCase();
+  setAuthButtonsLoading(true, 'JOIN', restored ? 'Đang vào lại phòng...' : 'Đang kết nối...');
 
-  setAuthButtonsLoading(true, 'JOIN', 'Đang kết nối...');
+  clientLastVer = 0;
+  clientLastPublicState = null;
+  clientLogs = [];
+  clientPendingState = null;
+  clientHostAwaySince = 0;
+  clientJoined = false;
+
+  const canRestore = restored && restored.identity && restored.myId;
+  try {
+    if (canRestore) {
+      myId = restored.myId;
+      clientIdentity = await importIdentity(restored.identity);
+      clientExportedIdentity = restored.identity;
+      clientSecrets = restored.secrets || { sv: -1, chars: {} };
+      lastNtfyMessageId = restored.lastMsgId || null;
+      expectedHostFingerprint = restored.expectedFingerprint || null;
+      clientHostKeys = null;
+      if (restored.hostKeys) await pinHostKeys(restored.hostKeys.he, restored.hostKeys.hs);
+    } else {
+      myId = randomId('user');
+      clientIdentity = await generateIdentity(false);
+      clientExportedIdentity = await exportIdentity(clientIdentity);
+      clientSecrets = { sv: -1, chars: {} };
+      clientHostKeys = null;
+      lastNtfyMessageId = null;
+    }
+  } catch (e) {
+    console.error('Không khởi tạo được khoá:', e);
+    setAuthButtonsLoading(false);
+    showToast('Không khởi tạo được kết nối, vui lòng thử lại!');
+    clearSession();
+    return;
+  }
 
   clientJoinTimeoutTimer = setTimeout(() => {
-    setAuthButtonsLoading(false);
-    showToast(`Không tìm thấy phòng [${cleanRoomCode}] hoặc Chủ phòng chưa sẵn sàng!`);
-    clearSession();
-  }, 6000);
+    abortClientJoin(`Không tìm thấy phòng [${currentRoomCode}] hoặc Chủ phòng chưa sẵn sàng!`);
+  }, CLIENT_JOIN_TIMEOUT_MS);
 
-  const topic = getRoomTopic(cleanRoomCode);
-  roomWs = new WebSocket(`${REALTIME_WS_ENDPOINT}/${topic}/ws`);
+  connectRoomSocket({
+    since: canRestore ? lastNtfyMessageId : null,
+    onOpen: () => {
+      // Tin báo rời phải được tạo SAU tin JOIN, nếu không chủ phòng sẽ coi là tin cũ
+      sendJoin().then(() => { if (clientHostKeys) startBeaconRefresh(); });
+    },
+    onMessage: handleClientMessage
+  });
 
-  roomWs.onopen = () => {
-    saveSession({ roomCode: cleanRoomCode, playerName, isHost: false, myId });
-
-    sendAction(isReconnect ? 'RECONNECT_REQUEST' : 'JOIN_REQUEST', {
-      name: playerName
-    });
-
-    heartbeatTimer = setInterval(() => {
-      if (roomWs && roomWs.readyState === WebSocket.OPEN) {
-        roomWs.send(JSON.stringify({ type: 'PING' }));
-      }
-    }, 15000);
-  };
-
-  roomWs.onmessage = (event) => {
-    try {
-      const data = JSON.parse(event.data);
-      if (data.event === 'message') {
-        const msg = JSON.parse(data.message);
-        if (msg.senderId === myId) return;
-
-        if (msg.type === 'STATE_UPDATE') {
-          if (clientJoinTimeoutTimer) clearTimeout(clientJoinTimeoutTimer);
-          setAuthButtonsLoading(false);
-
-          const rawState = msg.payload;
-          const me = rawState.players.find(p => p.id === myId);
-
-          renderGameState({
-            ...rawState,
-            roomCode: rawState.code,
-            isHost: false,
-            activePlayerId: rawState.players[rawState.turnIndex]?.id,
-            players: rawState.players.map(p => ({
-              ...p,
-              isYou: p.id === myId,
-              character: (p.id === myId && !p.hasGuessedCorrectly && rawState.state !== 'ENDED' && !p.isSpectator) ? '???' : p.character
-            }))
-          });
-        } else if (msg.type === 'SEND_REACTION') {
-          spawnFloatingEmoji(msg.payload.emoji, msg.payload.senderName);
-        } else if (msg.type === 'KICKED' && msg.targetId === myId) {
-          clearSession();
-          alert(msg.message || 'Bạn đã bị mời ra khỏi phòng!');
-          location.reload();
-        }
-      }
-    } catch (e) {}
-  };
-
-  roomWs.onerror = () => {
-    if (clientJoinTimeoutTimer) clearTimeout(clientJoinTimeoutTimer);
-    setAuthButtonsLoading(false);
-    showToast('Lỗi kết nối phòng!');
-  };
+  clientWatchdogTimer = setInterval(checkHostAlive, 5000);
 }
 
-function sendAction(type, payload = {}) {
-  if (isHost) {
-    handleClientAction(myId, { type, payload });
+async function pinHostKeys(he, hs) {
+  clientHostKeys = {
+    he,
+    hs,
+    key: await deriveSharedKey(clientIdentity.ecdhPriv, he),
+    verifyKey: await importVerifyKey(hs)
+  };
+  myRoomFingerprint = await keyFingerprint(hs);
+}
+
+function abortClientJoin(message) {
+  stopRealtime();
+  clearSession();
+  clientJoined = false;
+  currentRoomCode = '';
+  setAuthButtonsLoading(false);
+  const screenAuth = document.getElementById('screen-auth');
+  const screenLobby = document.getElementById('screen-lobby');
+  const screenGame = document.getElementById('screen-game');
+  if (screenAuth) screenAuth.classList.remove('hidden');
+  if (screenLobby) screenLobby.classList.add('hidden');
+  if (screenGame) screenGame.classList.add('hidden');
+  showToast(message);
+}
+
+function saveClientSession() {
+  if (isHost || !clientJoined || !clientExportedIdentity || leavingIntentionally) return;
+  saveSession({
+    roomCode: currentRoomCode,
+    playerName: myName,
+    isHost: false,
+    myId,
+    identity: clientExportedIdentity,
+    hostKeys: clientHostKeys ? { he: clientHostKeys.he, hs: clientHostKeys.hs } : null,
+    expectedFingerprint: expectedHostFingerprint,
+    secrets: clientSecrets,
+    lastMsgId: lastNtfyMessageId
+  });
+}
+
+function sendJoin() {
+  clientLastJoinSentAt = Date.now();
+  return publishRaw(JSON.stringify({
+    t: 'JOIN',
+    s: myId,
+    name: myName,
+    pk: clientIdentity.ecdhPub,
+    cz: canDecompress,
+    ver: clientLastVer,
+    sv: clientSecrets.sv,
+    hk: !!clientHostKeys,
+    ts: Date.now()
+  }));
+}
+
+async function handleClientMessage(msg, meta) {
+  if (msg.s === myId) return;
+
+  if (msg.t === 'WELCOME' && msg.to === myId) return clientHandleWelcome(msg);
+  if (msg.t === 'REJECT' && msg.to === myId) return clientHandleReject(msg);
+  if (msg.t === 'STATE') return clientHandleState(msg);
+  if (msg.t === 'HOST_AWAY') return clientHandleHostAway(msg);
+  if (msg.t === 'REACT') return handleReactionMessage(msg, meta);
+}
+
+async function clientHandleWelcome(msg) {
+  if (typeof msg.he !== 'string' || typeof msg.hs !== 'string') return;
+
+  let verifyKey;
+  try {
+    verifyKey = clientHostKeys && clientHostKeys.hs === msg.hs ? clientHostKeys.verifyKey : await importVerifyKey(msg.hs);
+  } catch (e) {
+    return;
+  }
+  const signed = `WELCOME|${currentRoomCode}|${msg.to}|${msg.he}|${msg.hs}|${msg.sv}|${msg.iv}|${msg.ct}`;
+  if (!(await verifyString(verifyKey, msg.sig, signed))) return;
+
+  if (clientHostKeys) {
+    if (clientHostKeys.he !== msg.he || clientHostKeys.hs !== msg.hs) {
+      console.warn('Bỏ qua WELCOME từ một khoá chủ phòng khác.');
+      return;
+    }
   } else {
-    publishRealtimeMessage(currentRoomCode, {
-      senderId: myId,
-      type,
-      payload
+    if (expectedHostFingerprint && (await keyFingerprint(msg.hs)) !== expectedHostFingerprint) {
+      console.warn('Khoá chủ phòng không khớp với mã trong đường dẫn mời, bỏ qua.');
+      return;
+    }
+    await pinHostKeys(msg.he, msg.hs);
+    startBeaconRefresh();
+  }
+
+  try {
+    const secrets = await decryptJson(clientHostKeys.key, msg, cipherContext('h2c', myId));
+    const chars = {};
+    Object.entries((secrets && secrets.chars) || {}).forEach(([id, name]) => {
+      if (id !== myId && typeof name === 'string') chars[id] = name;
     });
+    const imgs = {};
+    Object.entries((secrets && secrets.imgs) || {}).forEach(([id, url]) => {
+      const safe = sanitizeImageUrl(url);
+      if (id !== myId && chars[id] && safe) imgs[id] = safe;
+    });
+    clientSecrets = { sv: msg.sv, chars, imgs };
+  } catch (e) {
+    console.warn('Không giải mã được dữ liệu bí mật:', e);
+    return;
+  }
+
+  if (clientPendingState) {
+    const pending = clientPendingState;
+    clientPendingState = null;
+    await clientHandleState(pending);
+  } else if (clientLastPublicState) {
+    renderClientView();
+  }
+  saveClientSession();
+}
+
+async function clientHandleReject(msg) {
+  if (clientHostKeys) {
+    const ok = await verifyString(clientHostKeys.verifyKey, msg.sig, `REJECT|${currentRoomCode}|${msg.to}|${msg.reason}`);
+    if (!ok) return;
+  } else if (clientJoined) {
+    return;
+  }
+
+  if (msg.reason === 'name') {
+    abortClientJoin('Tên này đã có người dùng trong phòng, hãy chọn tên khác!');
+  } else if (msg.reason === 'kicked') {
+    abortClientJoin('Bạn đã bị Chủ phòng mời ra khỏi phòng này.');
+  } else {
+    abortClientJoin('Chủ phòng đã từ chối yêu cầu vào phòng.');
   }
 }
 
-window.kickPlayer = function(targetId, targetName) {
-  if (!isHost) return;
+async function clientHandleState(msg) {
+  if (!clientHostKeys) {
+    clientPendingState = msg; // chờ WELCOME để có khoá xác minh
+    return;
+  }
+  if (typeof msg.d !== 'string') return;
+
+  const ok = await verifyString(clientHostKeys.verifyKey, msg.sig, `STATE|${currentRoomCode}|${msg.z}|${msg.d}`);
+  if (!ok) {
+    console.warn('Bỏ qua trạng thái không có chữ ký hợp lệ của chủ phòng.');
+    return;
+  }
+
+  let pub;
+  try {
+    pub = JSON.parse(msg.z ? await inflateFromB64(msg.d) : msg.d);
+  } catch (e) {
+    console.error('Không đọc được trạng thái phòng:', e);
+    return;
+  }
+  if (!pub || pub.code !== currentRoomCode || !Array.isArray(pub.players)) return;
+  if (typeof pub.ver !== 'number' || pub.ver <= clientLastVer) return;
+
+  clientLastVer = pub.ver;
+  clientLastStateAt = Date.now();
+  clientHostAwaySince = 0;
+  setStatusBanner('host', null);
+  // Đổi hạn lượt theo đồng hồ của máy này (tránh lệch giờ giữa các máy)
+  pub.localDeadline = pub.turnDeadline ? pub.turnDeadline - pub.now + Date.now() : null;
+  mergeClientLogs(pub.logs);
+
+  if (pub.closed) {
+    leavingIntentionally = true;
+    stopRealtime();
+    clearSession();
+    alert('Chủ phòng đã đóng phòng.');
+    location.reload();
+    return;
+  }
+
+  if (Array.isArray(pub.kicked) && pub.kicked.includes(myId)) {
+    leavingIntentionally = true;
+    stopRealtime();
+    clearSession();
+    alert('Bạn đã bị Chủ phòng mời ra khỏi phòng!');
+    location.reload();
+    return;
+  }
+
+  const me = pub.players.find(p => p.id === myId);
+  if (!me) {
+    if (clientJoined && Date.now() - clientLastJoinSentAt > 10000) {
+      // Chủ phòng không còn biết mình (vd. vừa tạo lại phòng): xin vào lại
+      showToast('Đang vào lại phòng...');
+      sendJoin();
+    }
+    return;
+  }
+
+  if (!clientJoined) {
+    clientJoined = true;
+    clearTimeout(clientJoinTimeoutTimer);
+    clientJoinTimeoutTimer = null;
+    setAuthButtonsLoading(false);
+    enterLobbyUI(currentRoomCode, false);
+    showToast('Kết nối phòng thành công!');
+  }
+
+  clientLastPublicState = pub;
+  saveClientSession();
+  renderClientView();
+
+  // Thiếu bảng nhân vật mới (vd. WELCOME bị mất): xin lại sau vài giây
+  clearTimeout(clientSecretsCheckTimer);
+  if (pub.sv !== clientSecrets.sv && pub.state !== 'LOBBY') {
+    clientSecretsCheckTimer = setTimeout(() => {
+      const latest = clientLastPublicState;
+      if (latest && latest.sv !== clientSecrets.sv && Date.now() - clientLastJoinSentAt > 8000) sendJoin();
+    }, 6000);
+  }
+}
+
+function mergeClientLogs(logs) {
+  if (!Array.isArray(logs)) return;
+  const known = new Set(clientLogs.map(l => l.id));
+  logs.forEach(log => {
+    if (log && typeof log === 'object' && log.id && !known.has(log.id)) {
+      clientLogs.push(log);
+      known.add(log.id);
+    }
+  });
+  if (clientLogs.length > 300) clientLogs = clientLogs.slice(-300);
+}
+
+function renderClientView() {
+  if (!clientLastPublicState) return;
+  renderGameState(buildViewState(clientLastPublicState, clientSecrets.chars, false, clientLogs, clientSecrets.imgs));
+}
+
+async function clientHandleHostAway(msg) {
+  if (!clientHostKeys || typeof msg.ts !== 'number') return;
+  if (Math.abs(Date.now() - msg.ts) > 120000) return;
+  const ok = await verifyString(clientHostKeys.verifyKey, msg.sig, `HOST_AWAY|${currentRoomCode}|${msg.ts}`);
+  if (!ok) return;
+  clientHostAwaySince = Date.now();
+  setStatusBanner('host', 'Chủ phòng đang mất kết nối, đang chờ quay lại...');
+}
+
+function checkHostAlive() {
+  if (!clientJoined) return;
+  const now = Date.now();
+
+  if (clientHostAwaySince && now - clientHostAwaySince > 60000) {
+    setStatusBanner('host', 'Chủ phòng chưa quay lại. Bạn có thể tiếp tục chờ hoặc rời phòng.');
+    return;
+  }
+
+  // Khi bật hẹn giờ, chủ phòng chắc chắn phải gửi trạng thái mới lúc hết lượt
+  const pub = clientLastPublicState;
+  if (pub && pub.state === 'PLAYING' && pub.timerEnabled && pub.localDeadline &&
+      now > pub.localDeadline + 20000 && clientLastStateAt < pub.localDeadline) {
+    setStatusBanner('host', 'Không nhận được cập nhật từ Chủ phòng...');
+  }
+}
+
+async function sendAction(type, payload = {}) {
+  if (isHost) {
+    handleClientAction(myId, { type, payload });
+    return true;
+  }
+  if (!clientHostKeys || !clientJoined) {
+    showToast('Chưa kết nối xong với Chủ phòng!');
+    return false;
+  }
+  try {
+    clientSeq = Math.max(clientSeq + 1, Date.now());
+    const enc = await encryptJson(clientHostKeys.key, { type, payload, n: clientSeq }, cipherContext('c2h', myId));
+    return await publishRaw(JSON.stringify({ t: 'ACT', s: myId, iv: enc.iv, ct: enc.ct }));
+  } catch (e) {
+    console.error('Không gửi được thao tác:', e);
+    showToast('Không gửi được thao tác, vui lòng thử lại!');
+    return false;
+  }
+}
+
+// ==========================================
+// BIỂU CẢM (gửi thẳng lên kênh phòng, không cần chủ phòng chuyển tiếp)
+// ==========================================
+function handleReactionMessage(msg, meta) {
+  if (!ALLOWED_REACTIONS.includes(msg.e)) return;
+  if (meta && meta.time && Date.now() / 1000 - meta.time > 15) return; // tin cũ phát lại
+  const players = isHost ? (serverState && serverState.players) : (clientLastPublicState && clientLastPublicState.players);
+  const sender = players && players.find(p => p.id === msg.s);
+  if (!sender) return;
+  spawnFloatingEmoji(msg.e, sender.name);
+}
+
+window.kickPlayer = function(targetId) {
+  if (!isHost || !serverState) return;
+  const target = serverState.players.find(p => p.id === targetId);
+  if (!target) return;
   sound.pop();
-  if (confirm(`Mời [${targetName}] ra khỏi phòng?`)) {
+  if (confirm(`Mời [${target.name}] ra khỏi phòng?`)) {
     sendAction('KICK_PLAYER', { targetId });
   }
 };
@@ -1312,10 +2804,12 @@ function updateCharacterVaultUI() {
 
   modalCharTags.innerHTML = filtered.map((char) => {
     const realIndex = currentCharacterPool.indexOf(char);
+    const hasImage = !!customImages[normalizeCharKey(char)];
     return `
-      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700/80 text-xs font-semibold text-slate-200">
-        <span>${char}</span>
-        <button onclick="removeCharacter(${realIndex})" class="text-slate-500 hover:text-rose-400 font-bold ml-1">✕</button>
+      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900 border ${hasImage ? 'border-emerald-500/60' : 'border-slate-700/80'} text-xs font-semibold text-slate-200">
+        <span>${escapeHtml(char)}</span>
+        <button onclick="editCharacterImage(${realIndex})" title="${hasImage ? 'Đổi hoặc xoá ảnh đã gắn' : 'Gắn link ảnh'}" class="ml-0.5 ${hasImage ? '' : 'opacity-30 hover:opacity-100'} transition">🖼</button>
+        <button onclick="removeCharacter(${realIndex})" class="text-slate-500 hover:text-rose-400 font-bold ml-0.5">✕</button>
       </span>
     `;
   }).join('');
@@ -1335,7 +2829,7 @@ function renderModalPresetButtons() {
           : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-600 hover:bg-slate-850 hover:text-slate-200'
       }">
         <div class="flex items-center justify-between w-full mb-0.5">
-          <span class="truncate font-black text-xs">${preset.name}</span>
+          <span class="truncate font-black text-xs">${escapeHtml(preset.name)}</span>
           <span class="text-[10px] ${isSelected ? 'text-amber-300' : 'text-transparent'}">✓</span>
         </div>
         <span class="text-[10px] ${isSelected ? 'text-amber-400/80 font-medium' : 'text-slate-500'}">${preset.list.length} tên</span>
@@ -1354,7 +2848,7 @@ function renderModalPresetButtons() {
           : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-cyan-500/50 hover:bg-slate-850 hover:text-slate-200'
       }">
         <div class="flex items-center justify-between w-full mb-0.5 gap-1">
-          <span class="truncate font-black text-xs">${theme.name}</span>
+          <span class="truncate font-black text-xs">${escapeHtml(theme.name)}</span>
           <div class="flex items-center gap-1 flex-shrink-0">
             <span class="text-[10px] ${isSelected ? 'text-cyan-300' : 'text-transparent'}">✓</span>
             <span onclick="deleteSheetTheme('${key}', event)" title="Xóa gói Sheet này" class="text-slate-500 hover:text-rose-400 font-bold px-1 rounded hover:bg-slate-800 transition">✕</span>
@@ -1421,6 +2915,7 @@ function handleClientTimer(data) {
 
 function renderGameState(data) {
   currentRoomCode = data.roomCode;
+  const shownImages = new Map();
   
   const badgeCurrentTheme = document.getElementById('badge-current-theme');
   const badgeLobbyTimer = document.getElementById('badge-lobby-timer');
@@ -1459,6 +2954,7 @@ function renderGameState(data) {
   const currentQuestionText = document.getElementById('current-question-text');
   const guessVerifyExtra = document.getElementById('guess-verify-extra');
   const guessRealCharName = document.getElementById('guess-real-char-name');
+  const guessRealCharAvatar = document.getElementById('guess-real-char-avatar');
   const votingButtonsRegular = document.getElementById('voting-buttons-regular');
   const votingButtonsGuess = document.getElementById('voting-buttons-guess');
   const voteCounterBadge = document.getElementById('vote-counter-badge');
@@ -1502,13 +2998,14 @@ function renderGameState(data) {
       lobbyPlayerList.innerHTML = data.players.map(p => `
         <div class="bg-slate-950/80 border ${p.isYou ? 'border-indigo-500/80 ring-1 ring-indigo-500/30' : 'border-slate-800'} p-2.5 rounded-2xl flex items-center justify-between">
           <div class="flex items-center gap-1.5 overflow-hidden">
-            <span class="font-extrabold text-xs sm:text-sm text-slate-100 truncate">${p.name}</span>
+            <span class="font-extrabold text-xs sm:text-sm text-slate-100 truncate">${escapeHtml(p.name)}</span>
             ${p.isYou ? '<span class="px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-300 font-bold text-[9px]">Bạn</span>' : ''}
             ${p.id === data.hostId ? '<span class="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-bold text-[9px]">Host</span>' : ''}
+            ${p.away ? '<span class="px-1.5 py-0.2 rounded bg-slate-700/60 text-slate-300 font-bold text-[9px]">Vắng</span>' : ''}
           </div>
 
           ${(data.isHost && p.id !== data.hostId) ? `
-            <button onclick="kickPlayer('${p.id}', '${p.name}')" class="px-2 py-0.5 bg-rose-500/10 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 rounded-lg text-[10px] font-bold transition flex-shrink-0">
+            <button onclick="kickPlayer(this.dataset.id)" data-id="${escapeHtml(p.id)}" class="px-2 py-0.5 bg-rose-500/10 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 rounded-lg text-[10px] font-bold transition flex-shrink-0">
               Đá
             </button>
           ` : ''}
@@ -1576,7 +3073,7 @@ function renderGameState(data) {
       });
 
       if (leaderboardPlayerList) {
-        leaderboardPlayerList.innerHTML = sortedPlayers.map((p, idx) => {
+        setHtmlIfChanged(leaderboardPlayerList, sortedPlayers.map((p, idx) => {
           let rankBadge = `<span class="w-5 text-center font-bold text-slate-500 text-xs">#${idx + 1}</span>`;
           if (p.finishRank === 1) rankBadge = `<span class="text-base">🥇</span>`;
           else if (p.finishRank === 2) rankBadge = `<span class="text-base">🥈</span>`;
@@ -1586,12 +3083,13 @@ function renderGameState(data) {
             <div class="p-2.5 rounded-xl bg-slate-950/80 border ${p.isYou ? 'border-amber-500/50 bg-amber-500/5' : 'border-slate-800'} flex items-center justify-between">
               <div class="flex items-center gap-2 overflow-hidden">
                 ${rankBadge}
+                ${characterAvatarHtml(p.character, 'w-9 h-9 text-lg', shownImages, p.customImage)}
                 <div class="overflow-hidden">
                   <div class="flex items-center gap-1">
-                    <span class="font-black text-xs text-slate-100 truncate">${p.name}</span>
+                    <span class="font-black text-xs text-slate-100 truncate">${escapeHtml(p.name)}</span>
                     ${p.isYou ? '<span class="px-1 py-0.2 rounded bg-indigo-500/20 text-indigo-300 font-bold text-[9px]">Bạn</span>' : ''}
                   </div>
-                  <span class="text-[11px] text-emerald-400 font-bold block truncate">🎯 ${p.character}</span>
+                  <span class="text-[11px] text-emerald-400 font-bold block truncate">🎯 ${escapeHtml(p.character)}</span>
                 </div>
               </div>
 
@@ -1600,7 +3098,7 @@ function renderGameState(data) {
               </div>
             </div>
           `;
-        }).join('');
+        }).join(''));
       }
 
       if (btnLeaderboardRestart && leaderboardWaitMsg) {
@@ -1632,7 +3130,7 @@ function renderGameState(data) {
     }
 
     if (playersGrid) {
-      playersGrid.innerHTML = data.players.map(p => {
+      setHtmlIfChanged(playersGrid, data.players.map(p => {
         const isCurrentTurn = p.id === data.activePlayerId;
         const isSelf = p.isYou;
 
@@ -1647,23 +3145,25 @@ function renderGameState(data) {
           <div class="relative border-2 ${cardBorderClass} backdrop-blur-md rounded-2xl p-2.5 sm:p-3 flex flex-col items-center text-center transition-all duration-300">
             
             ${(data.isHost && p.id !== data.hostId) ? `
-              <button onclick="kickPlayer('${p.id}', '${p.name}')" title="Mời ra" class="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-slate-800 hover:bg-rose-600 text-slate-400 hover:text-white text-[9px] font-bold flex items-center justify-center transition border border-slate-700">
+              <button onclick="kickPlayer(this.dataset.id)" data-id="${escapeHtml(p.id)}" title="Mời ra" class="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-slate-800 hover:bg-rose-600 text-slate-400 hover:text-white text-[9px] font-bold flex items-center justify-center transition border border-slate-700">
                 ✕
               </button>
             ` : ''}
 
             <div class="w-full flex items-center justify-center gap-1 mb-1.5 pb-1.5 border-b border-slate-800 pr-3 pl-1">
               <span class="text-xs sm:text-sm font-black text-slate-100 truncate">
-                ${p.name}
+                ${escapeHtml(p.name)}
               </span>
               ${p.isSpectator ? '<span class="px-1 rounded bg-sky-500/20 text-sky-300 text-[8px] font-bold">Xem</span>' : ''}
+              ${p.away ? '<span class="px-1 rounded bg-slate-700/60 text-slate-300 text-[8px] font-bold">Vắng</span>' : ''}
               ${isSelf ? '<span class="px-1 rounded bg-indigo-500/20 text-indigo-300 text-[8px] font-bold">Bạn</span>' : ''}
               ${p.id === data.hostId ? '<span class="px-1 rounded bg-amber-500/20 text-amber-300 text-[8px] font-bold">Host</span>' : ''}
             </div>
 
-            <div class="w-full py-2 px-1 rounded-xl bg-slate-950 border border-slate-800/90 flex items-center justify-center min-h-[46px] shadow-inner">
+            <div class="w-full py-2 px-1 rounded-xl bg-slate-950 border border-slate-800/90 flex flex-col items-center justify-center gap-1.5 min-h-[46px] shadow-inner">
+              ${p.isSpectator ? '' : characterAvatarHtml(p.character, 'w-14 h-14 sm:w-16 sm:h-16 text-2xl sm:text-3xl', shownImages, p.customImage)}
               <span class="font-extrabold text-xs sm:text-sm ${p.character === '???' ? 'text-amber-400 font-mono tracking-widest text-base' : (p.isSpectator ? 'text-slate-500 text-xs' : 'text-emerald-400')}">
-                ${p.character}
+                ${escapeHtml(p.character)}
               </span>
             </div>
 
@@ -1677,7 +3177,7 @@ function renderGameState(data) {
             </div>
           </div>
         `;
-      }).join('');
+      }).join(''));
     }
 
     if (data.lastTurnResult && panelLastResult) {
@@ -1701,7 +3201,7 @@ function renderGameState(data) {
           } else if (ans === 'UNKNOWN') {
             label = 'KHÔNG RÕ';
           }
-          return `<span class="px-2 py-0.5 rounded-lg border ${badgeClass} text-[11px] font-semibold"><b class="text-amber-300">${voter?.name || '...'}:</b> ${label}</span>`;
+          return `<span class="px-2 py-0.5 rounded-lg border ${badgeClass} text-[11px] font-semibold"><b class="text-amber-300">${escapeHtml(voter?.name || '...')}:</b> ${escapeHtml(label)}</span>`;
         }).join('');
       }
     } else if (panelLastResult) {
@@ -1758,12 +3258,13 @@ function renderGameState(data) {
           votePanelTitle.className = 'text-xs font-black text-amber-400 uppercase tracking-wider animate-pulse';
         }
         if (currentQuestionText) {
-          currentQuestionText.innerHTML = `<span class="text-slate-400 text-xs block mb-0.5"><b class="text-amber-400 font-bold">${data.currentQuestion.askedBy}</b> đoán mình là:</span> <span class="text-base sm:text-lg font-black text-white">"${data.currentQuestion.text}"</span>`;
+          currentQuestionText.innerHTML = `<span class="text-slate-400 text-xs block mb-0.5"><b class="text-amber-400 font-bold">${escapeHtml(data.currentQuestion.askedBy)}</b> đoán mình là:</span> <span class="text-base sm:text-lg font-black text-white">"${escapeHtml(data.currentQuestion.text)}"</span>`;
         }
         
         if (!isMyTurn) {
           if (guessVerifyExtra) guessVerifyExtra.classList.remove('hidden');
           if (guessRealCharName) guessRealCharName.textContent = data.currentQuestion.actualCharacter;
+          setHtmlIfChanged(guessRealCharAvatar, characterAvatarHtml(data.currentQuestion.actualCharacter, 'w-9 h-9 text-lg', shownImages, data.currentQuestion.actualImage));
         } else {
           if (guessVerifyExtra) guessVerifyExtra.classList.add('hidden');
         }
@@ -1819,7 +3320,7 @@ function renderGameState(data) {
             } else if (ans === 'UNKNOWN') {
               label = 'KHÔNG RÕ';
             }
-            return `<span class="px-2 py-0.5 rounded-lg border ${badgeClass} text-[11px] font-semibold"><b class="text-amber-300">${voter?.name || '...'}:</b> ${label}</span>`;
+            return `<span class="px-2 py-0.5 rounded-lg border ${badgeClass} text-[11px] font-semibold"><b class="text-amber-300">${escapeHtml(voter?.name || '...')}:</b> ${escapeHtml(label)}</span>`;
           }).join('');
         } else {
           voteResults.innerHTML = '<span class="text-slate-500 italic text-[11px]">Đang chờ mọi người nhấn biểu quyết...</span>';
@@ -1841,6 +3342,12 @@ function renderGameState(data) {
 
     renderLogsUI(data.logs);
   }
+
+  shownImageEntries = [...shownImages];
+  ['btn-image-credits', 'btn-image-credits-lb'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.classList.toggle('hidden', shownImageEntries.length === 0);
+  });
 }
 
 // ==========================================
@@ -1863,19 +3370,29 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast(`Đã nhận diện phòng [${cleanParam}]`);
   }
 
+  const fingerprintParam = urlParams.get('k');
+  if (fingerprintParam && /^[A-Za-z0-9_-]{16}$/.test(fingerprintParam)) {
+    expectedHostFingerprint = fingerprintParam;
+  }
+
+  window.addEventListener('pagehide', handlePageHide);
+  window.addEventListener('pageshow', handlePageShow);
+  window.addEventListener('online', reconnectSocketNowIfNeeded);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') reconnectSocketNowIfNeeded();
+  });
+
   const existingSession = getSession();
   if (existingSession && existingSession.roomCode && existingSession.playerName) {
     showToast(`Đang kết nối lại [${existingSession.roomCode}]...`);
     if (existingSession.isHost) {
-      initHost(existingSession.roomCode, existingSession.playerName);
+      initHost(existingSession.roomCode, existingSession.playerName, existingSession);
     } else {
-      initClient(existingSession.roomCode, existingSession.playerName, true);
+      initClient(existingSession.roomCode, existingSession.playerName, existingSession);
     }
   }
 
   const btnToggleSound = document.getElementById('btn-toggle-sound');
-  const soundIcon = document.getElementById('sound-icon');
-  const soundText = document.getElementById('sound-text');
 
   const btnToggleNotepad = document.getElementById('btn-toggle-notepad');
   const panelNotepad = document.getElementById('panel-notepad');
@@ -1939,24 +3456,38 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  if (btnToggleSound) {
-    btnToggleSound.addEventListener('click', () => {
-      sound.muted = !sound.muted;
-      if (sound.muted) {
-        soundIcon.textContent = '🔇';
-        soundText.textContent = 'Tắt âm';
-        btnToggleSound.classList.add('text-slate-500');
-        btnToggleSound.classList.remove('text-slate-300', 'text-amber-400');
-      } else {
-        sound.init();
-        sound.pop();
-        soundIcon.textContent = '🔊';
-        soundText.textContent = 'Bật âm';
-        btnToggleSound.classList.remove('text-slate-500');
-        btnToggleSound.classList.add('text-amber-400');
-      }
+  ['btn-image-credits', 'btn-image-credits-lb'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.addEventListener('click', () => { sound.pop(); openImageCredits(); });
+  });
+  const modalImageCredits = document.getElementById('modal-image-credits');
+  const btnCloseImageCredits = document.getElementById('btn-close-image-credits');
+  if (btnCloseImageCredits && modalImageCredits) {
+    btnCloseImageCredits.addEventListener('click', () => {
+      sound.pop();
+      modalImageCredits.classList.add('hidden');
+    });
+    modalImageCredits.addEventListener('click', (e) => {
+      if (e.target === modalImageCredits) modalImageCredits.classList.add('hidden');
     });
   }
+
+  // Hai nút âm thanh: nút nổi ở góc (màn đăng nhập, phòng chờ) và nút trong thanh trên của màn chơi
+  const soundButtons = [btnToggleSound, document.getElementById('btn-toggle-sound-game')].filter(Boolean);
+  soundButtons.forEach(btn => btn.addEventListener('click', () => {
+    sound.muted = !sound.muted;
+    if (!sound.muted) {
+      sound.init();
+      sound.pop();
+    }
+    soundButtons.forEach(b => {
+      b.querySelectorAll('[data-sound-icon]').forEach(el => { el.textContent = sound.muted ? '🔇' : '🔊'; });
+      b.querySelectorAll('[data-sound-text]').forEach(el => { el.textContent = sound.muted ? 'Tắt âm' : 'Bật âm'; });
+      b.classList.remove('text-slate-300');
+      b.classList.toggle('text-slate-500', sound.muted);
+      b.classList.toggle('text-amber-400', !sound.muted);
+    });
+  }));
 
   if (btnOpenQuestionAssistant && modalQuestionAssistant) {
     btnOpenQuestionAssistant.addEventListener('click', () => {
@@ -2075,8 +3606,8 @@ document.addEventListener('DOMContentLoaded', () => {
     btnDeselectAllPresets.addEventListener('click', () => {
       sound.pop();
       if (customCharacters.length === 0) {
-        selectedPresetKeys = ['SHOWBIZ'];
-        showToast('Giữ lại gói Showbiz mặc định');
+        selectedPresetKeys = defaultPresetKeys();
+        showToast('Giữ lại các gói mặc định (Sao Việt, Âu Mỹ, Châu Á)');
       } else {
         selectedPresetKeys = [];
         showToast('Đang dùng danh sách tự chọn');
@@ -2097,6 +3628,23 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!inputAddChar) return;
     const val = inputAddChar.value.trim();
     if (!val) return;
+
+    // "Tên | link ảnh": một nhân vật kèm ảnh (không tách theo dấu phẩy vì link có thể chứa dấu phẩy).
+    // Tên đã có trong kho thì chỉ gắn ảnh cho tên đó.
+    if (val.includes('|')) {
+      const { name, url } = parseNameWithImage(val);
+      if (!name) return showToast('Thiếu tên nhân vật trước dấu |');
+      if (!url) return showToast(`Link ảnh phải bắt đầu bằng https:// và không quá ${CUSTOM_IMAGE_MAX_LENGTH} ký tự.`);
+      const existing = currentCharacterPool.find(c => normalizeCharKey(c) === normalizeCharKey(name));
+      if (!existing) customCharacters.unshift(name);
+      customImages[normalizeCharKey(name)] = url;
+      inputAddChar.value = '';
+      sound.pop();
+      rebuildCharacterPool();
+      renderModalPresetButtons();
+      showToast((existing ? `Đã gắn ảnh cho ${existing}` : `Đã thêm ${name} kèm ảnh`) + customImageAppliesLaterNote());
+      return;
+    }
 
     const newNames = val.split(',').map(s => s.trim()).filter(Boolean);
     let addedCount = 0;
@@ -2145,6 +3693,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const headers = grid[0];
         let newThemesCount = 0;
         let totalNamesCount = 0;
+        let imageCount = 0;
+        let badImageCount = 0;
 
         for (let col = 0; col < headers.length; col++) {
           let rawHeader = (headers[col] || '').trim();
@@ -2152,9 +3702,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
           const columnNames = [];
           for (let row = 1; row < grid.length; row++) {
-            const cell = (grid[row][col] || '').trim();
+            // Ô có thể ghi "Tên | link ảnh" để gắn ảnh cho nhân vật
+            const { name: cell, url, hasLink } = parseNameWithImage(grid[row][col] || '');
             if (cell.length > 0 && !columnNames.some(c => c.toLowerCase() === cell.toLowerCase())) {
               columnNames.push(cell);
+            }
+            if (cell && url) {
+              customImages[normalizeCharKey(cell)] = url;
+              imageCount++;
+            } else if (cell && hasLink) {
+              badImageCount++;
             }
           }
 
@@ -2184,7 +3741,10 @@ document.addEventListener('DOMContentLoaded', () => {
         rebuildCharacterPool();
         renderModalPresetButtons();
         inputSheetUrl.value = '';
-        showToast(`Nhập thành công ${newThemesCount} chủ đề (${totalNamesCount} nhân vật)!`);
+        const imageNote = imageCount || badImageCount
+          ? `, gắn ${imageCount} ảnh${badImageCount ? `, bỏ qua ${badImageCount} link ảnh không hợp lệ` : ''}`
+          : '';
+        showToast(`Nhập thành công ${newThemesCount} chủ đề (${totalNamesCount} nhân vật${imageNote})!`);
       } catch (err) {
         showToast('Lỗi: Hãy đảm bảo Google Sheet đã bật xem công khai!');
       }
@@ -2236,9 +3796,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (btnResetDefaultChars) {
     btnResetDefaultChars.addEventListener('click', () => {
-      if (confirm('Khôi phục lại gói Showbiz gốc & xóa các gói Sheet?')) {
+      if (confirm('Khôi phục các gói mặc định & xóa các gói Sheet?')) {
         sound.pop();
-        selectedPresetKeys = ['SHOWBIZ'];
+        selectedPresetKeys = defaultPresetKeys();
         customCharacters = [];
         sheetThemes = {};
         searchQuery = '';
@@ -2271,6 +3831,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!name) return showToast('Vui lòng nhập tên của bạn!');
       if (!code) return showToast('Vui lòng nhập mã phòng!');
       myName = name;
+      const roomParam = new URLSearchParams(window.location.search).get('room');
+      if (!roomParam || roomParam.trim().toUpperCase() !== code) expectedHostFingerprint = null;
       initClient(code, name);
     });
   }
@@ -2314,6 +3876,7 @@ document.addEventListener('DOMContentLoaded', () => {
       serverState.finishCounter = 0;
       serverState.players.forEach((p, idx) => {
         p.character = shuffled[idx % shuffled.length];
+        p.img = customImageFor(p.character); // chốt lúc chia: sửa ảnh giữa ván thì áp dụng từ ván sau
         p.hasGuessedCorrectly = false;
         p.questionsAskedCount = 0;
         p.finishRank = null;
@@ -2326,8 +3889,10 @@ document.addEventListener('DOMContentLoaded', () => {
       resetTurnTimerDeadline();
       startHostAuthoritativeTimer();
 
-      addHostLog(`🚀 <b>Trận đấu bắt đầu!</b> Lượt đầu: <b class="text-amber-400">${serverState.players[0].name}</b>`);
+      addHostLog(`🚀 <b>Trận đấu bắt đầu!</b> Lượt đầu: <b class="text-amber-400">${escapeHtml(serverState.players[0].name)}</b>`);
 
+      // Gửi riêng cho từng người bảng nhân vật của NGƯỜI KHÁC (đã mã hoá)
+      hostDistributeSecrets();
       broadcastHostState();
     });
   }
@@ -2342,6 +3907,7 @@ document.addEventListener('DOMContentLoaded', () => {
     serverState.finishCounter = 0;
     serverState.players.forEach(p => {
       p.character = null;
+      p.img = null;
       p.hasGuessedCorrectly = false;
       p.questionsAskedCount = 0;
       p.finishRank = null;
@@ -2361,8 +3927,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const q = inputQuestion.value.trim();
       if (!q || inputQuestion.disabled) return;
       sound.pop();
-      sendAction('ASK_QUESTION', { question: q });
       inputQuestion.value = '';
+      sendAction('ASK_QUESTION', { question: q }).then(ok => {
+        if (!ok && !inputQuestion.value) inputQuestion.value = q;
+      });
     });
 
     inputQuestion.addEventListener('keydown', (e) => {
@@ -2375,8 +3943,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const guess = inputGuessName.value.trim();
       if (!guess) return showToast('Vui lòng nhập tên muốn đoán!');
       sound.pop();
-      sendAction('MAKE_GUESS', { guessedName: guess });
       inputGuessName.value = '';
+      sendAction('MAKE_GUESS', { guessedName: guess }).then(ok => {
+        if (!ok && !inputGuessName.value) inputGuessName.value = guess;
+      });
     });
 
     inputGuessName.addEventListener('keydown', (e) => {
@@ -2409,7 +3979,12 @@ document.addEventListener('DOMContentLoaded', () => {
       hasVotedCurrentQuestion = true;
       panelVoteConfirm.classList.add('hidden');
       setVoteButtonsDisabled(true);
-      sendAction('SUBMIT_ANSWER', { answer: selectedVoteOption });
+      sendAction('SUBMIT_ANSWER', { answer: selectedVoteOption }).then(ok => {
+        if (!ok) {
+          hasVotedCurrentQuestion = false;
+          setVoteButtonsDisabled(false);
+        }
+      });
     });
   }
 });
