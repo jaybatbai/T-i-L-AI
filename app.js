@@ -575,6 +575,118 @@ function getThemeKeyByCharacter(characterName) {
 }
 
 // ==========================================
+// ẢNH NHÂN VẬT
+// images.js (tự sinh bởi scripts/build-images.js) chứa ảnh có giấy phép tự do trên
+// Wikimedia Commons, kèm tác giả và giấy phép. Nhân vật không có ảnh hiện biểu tượng của gói.
+// Chỉ hiện ảnh cho nhân vật mà người xem được phép thấy: '???' là nhân vật của chính mình.
+// ==========================================
+const IMAGE_ORIGINAL_BASE = 'https://upload.wikimedia.org/wikipedia/';
+const IMAGE_THUMB_BASE = 'https://thumb.wikimedia.org/wikipedia/';
+const failedImageUrls = new Set();
+let characterImageIndex = null;
+let characterEmojiIndex = null;
+let shownImageNames = [];
+
+function normalizeCharKey(name) {
+  return String(name || '').normalize('NFC').trim().toLowerCase();
+}
+
+function imageFilePage(path) {
+  const parts = path.split('/');
+  const file = parts[1] === 'thumb' ? parts[4] : parts[3];
+  const host = parts[0] === 'commons' ? 'commons.wikimedia.org' : `${parts[0]}.wikipedia.org`;
+  return `https://${host}/wiki/File:${file}`;
+}
+
+function getCharacterImage(name) {
+  if (!isRevealedCharacter(name)) return null;
+  if (!characterImageIndex) {
+    characterImageIndex = new Map();
+    const table = window.CHARACTER_IMAGES || {};
+    Object.keys(table).forEach(key => {
+      const entry = table[key];
+      if (Array.isArray(entry) && typeof entry[0] === 'string' && /^(commons|vi|en)\/[^\s"'<>\\]+$/.test(entry[0])) {
+        characterImageIndex.set(normalizeCharKey(key), entry);
+      }
+    });
+  }
+  const entry = characterImageIndex.get(normalizeCharKey(name));
+  if (!entry) return null;
+  const src = (entry[0].split('/')[1] === 'thumb' ? IMAGE_THUMB_BASE : IMAGE_ORIGINAL_BASE) + entry[0];
+  if (failedImageUrls.has(src)) return null;
+  return {
+    src,
+    author: String(entry[1] || 'Không rõ'),
+    license: String(entry[2] || ''),
+    page: imageFilePage(entry[0])
+  };
+}
+
+function getCharacterEmoji(name) {
+  if (!characterEmojiIndex) {
+    characterEmojiIndex = new Map();
+    Object.values(window.PRESET_THEMES || {}).forEach(theme => {
+      const emoji = String(theme.name || '').split(' ')[0];
+      (theme.list || []).forEach(n => characterEmojiIndex.set(normalizeCharKey(n), emoji));
+    });
+  }
+  return characterEmojiIndex.get(normalizeCharKey(name)) || '🎭';
+}
+
+// '???' = nhân vật của chính mình (ẩn), '...' = chưa nhận được, 'Khán giả' = người xem
+function isRevealedCharacter(value) {
+  return typeof value === 'string' && value.trim() !== '' && value !== '???' && value !== '...' && value !== 'Khán giả';
+}
+
+window.handleCharacterImageError = function(img) {
+  failedImageUrls.add(img.getAttribute('src'));
+  img.remove();
+};
+
+// Ô ảnh vuông: ảnh nếu có, nếu không thì biểu tượng. sizeClass quyết định cỡ ô.
+// shown: Set ghi lại tên các nhân vật đang hiện ảnh (cho bảng "Nguồn ảnh").
+function characterAvatarHtml(value, sizeClass, shown) {
+  let fallback;
+  if (value === '???') fallback = '<span class="font-black font-mono text-amber-400">?</span>';
+  else if (!isRevealedCharacter(value)) fallback = '<span>⏳</span>';
+  else fallback = `<span>${escapeHtml(getCharacterEmoji(value))}</span>`;
+
+  const img = getCharacterImage(value);
+  if (img && shown) shown.add(value);
+  const imgHtml = img ? `<img src="${escapeHtml(img.src)}" alt="" title="${escapeHtml(`Ảnh: ${img.author} · ${img.license} · Wikimedia Commons`)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="absolute inset-0 w-full h-full object-cover" style="object-position:50% 25%" onerror="handleCharacterImageError(this)">` : '';
+
+  return `<span class="relative ${sizeClass} rounded-xl overflow-hidden bg-slate-800/80 border border-slate-700/70 flex items-center justify-center flex-shrink-0 select-none" aria-hidden="true">${fallback}${imgHtml}</span>`;
+}
+
+function setHtmlIfChanged(el, html) {
+  if (el && el.__lastHtml !== html) {
+    el.innerHTML = html;
+    el.__lastHtml = html;
+  }
+}
+
+function openImageCredits() {
+  const modal = document.getElementById('modal-image-credits');
+  const list = document.getElementById('image-credits-list');
+  if (!modal || !list) return;
+  const rows = shownImageNames.map(name => {
+    const img = getCharacterImage(name);
+    if (!img) return '';
+    return `
+      <a href="${escapeHtml(img.page)}" target="_blank" rel="noopener noreferrer" class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-indigo-500/60 transition">
+        <img src="${escapeHtml(img.src)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" style="object-position:50% 25%">
+        <span class="overflow-hidden text-left">
+          <b class="block text-xs text-slate-100 truncate">${escapeHtml(name)}</b>
+          <span class="block text-[11px] text-slate-400 truncate">Ảnh: ${escapeHtml(img.author)} · ${escapeHtml(img.license)}</span>
+        </span>
+        <span class="ml-auto text-[10px] text-indigo-300 flex-shrink-0">Commons ↗</span>
+      </a>`;
+  }).join('');
+  list.innerHTML = rows || '<p class="text-xs text-slate-500 italic">Chưa có ảnh nào đang hiển thị.</p>';
+  modal.classList.remove('hidden');
+}
+
+// ==========================================
 // KHỞI TẠO BIẾN TRẠNG THÁI & LOCAL STORAGE
 // ==========================================
 const STORAGE_KEY_PRESETS = 'whoami_selected_preset_keys_v4';
@@ -2647,6 +2759,7 @@ function handleClientTimer(data) {
 
 function renderGameState(data) {
   currentRoomCode = data.roomCode;
+  const shownImages = new Set();
   
   const badgeCurrentTheme = document.getElementById('badge-current-theme');
   const badgeLobbyTimer = document.getElementById('badge-lobby-timer');
@@ -2685,6 +2798,7 @@ function renderGameState(data) {
   const currentQuestionText = document.getElementById('current-question-text');
   const guessVerifyExtra = document.getElementById('guess-verify-extra');
   const guessRealCharName = document.getElementById('guess-real-char-name');
+  const guessRealCharAvatar = document.getElementById('guess-real-char-avatar');
   const votingButtonsRegular = document.getElementById('voting-buttons-regular');
   const votingButtonsGuess = document.getElementById('voting-buttons-guess');
   const voteCounterBadge = document.getElementById('vote-counter-badge');
@@ -2803,7 +2917,7 @@ function renderGameState(data) {
       });
 
       if (leaderboardPlayerList) {
-        leaderboardPlayerList.innerHTML = sortedPlayers.map((p, idx) => {
+        setHtmlIfChanged(leaderboardPlayerList, sortedPlayers.map((p, idx) => {
           let rankBadge = `<span class="w-5 text-center font-bold text-slate-500 text-xs">#${idx + 1}</span>`;
           if (p.finishRank === 1) rankBadge = `<span class="text-base">🥇</span>`;
           else if (p.finishRank === 2) rankBadge = `<span class="text-base">🥈</span>`;
@@ -2813,6 +2927,7 @@ function renderGameState(data) {
             <div class="p-2.5 rounded-xl bg-slate-950/80 border ${p.isYou ? 'border-amber-500/50 bg-amber-500/5' : 'border-slate-800'} flex items-center justify-between">
               <div class="flex items-center gap-2 overflow-hidden">
                 ${rankBadge}
+                ${characterAvatarHtml(p.character, 'w-9 h-9 text-lg', shownImages)}
                 <div class="overflow-hidden">
                   <div class="flex items-center gap-1">
                     <span class="font-black text-xs text-slate-100 truncate">${escapeHtml(p.name)}</span>
@@ -2827,7 +2942,7 @@ function renderGameState(data) {
               </div>
             </div>
           `;
-        }).join('');
+        }).join(''));
       }
 
       if (btnLeaderboardRestart && leaderboardWaitMsg) {
@@ -2859,7 +2974,7 @@ function renderGameState(data) {
     }
 
     if (playersGrid) {
-      playersGrid.innerHTML = data.players.map(p => {
+      setHtmlIfChanged(playersGrid, data.players.map(p => {
         const isCurrentTurn = p.id === data.activePlayerId;
         const isSelf = p.isYou;
 
@@ -2889,7 +3004,8 @@ function renderGameState(data) {
               ${p.id === data.hostId ? '<span class="px-1 rounded bg-amber-500/20 text-amber-300 text-[8px] font-bold">Host</span>' : ''}
             </div>
 
-            <div class="w-full py-2 px-1 rounded-xl bg-slate-950 border border-slate-800/90 flex items-center justify-center min-h-[46px] shadow-inner">
+            <div class="w-full py-2 px-1 rounded-xl bg-slate-950 border border-slate-800/90 flex flex-col items-center justify-center gap-1.5 min-h-[46px] shadow-inner">
+              ${p.isSpectator ? '' : characterAvatarHtml(p.character, 'w-14 h-14 sm:w-16 sm:h-16 text-2xl sm:text-3xl', shownImages)}
               <span class="font-extrabold text-xs sm:text-sm ${p.character === '???' ? 'text-amber-400 font-mono tracking-widest text-base' : (p.isSpectator ? 'text-slate-500 text-xs' : 'text-emerald-400')}">
                 ${escapeHtml(p.character)}
               </span>
@@ -2905,7 +3021,7 @@ function renderGameState(data) {
             </div>
           </div>
         `;
-      }).join('');
+      }).join(''));
     }
 
     if (data.lastTurnResult && panelLastResult) {
@@ -2992,6 +3108,7 @@ function renderGameState(data) {
         if (!isMyTurn) {
           if (guessVerifyExtra) guessVerifyExtra.classList.remove('hidden');
           if (guessRealCharName) guessRealCharName.textContent = data.currentQuestion.actualCharacter;
+          setHtmlIfChanged(guessRealCharAvatar, characterAvatarHtml(data.currentQuestion.actualCharacter, 'w-9 h-9 text-lg', shownImages));
         } else {
           if (guessVerifyExtra) guessVerifyExtra.classList.add('hidden');
         }
@@ -3069,6 +3186,12 @@ function renderGameState(data) {
 
     renderLogsUI(data.logs);
   }
+
+  shownImageNames = [...shownImages];
+  ['btn-image-credits', 'btn-image-credits-lb'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.classList.toggle('hidden', shownImageNames.length === 0);
+  });
 }
 
 // ==========================================
@@ -3176,6 +3299,22 @@ document.addEventListener('DOMContentLoaded', () => {
     btnCloseQrModal.addEventListener('click', () => {
       sound.pop();
       modalQrCode.classList.add('hidden');
+    });
+  }
+
+  ['btn-image-credits', 'btn-image-credits-lb'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.addEventListener('click', () => { sound.pop(); openImageCredits(); });
+  });
+  const modalImageCredits = document.getElementById('modal-image-credits');
+  const btnCloseImageCredits = document.getElementById('btn-close-image-credits');
+  if (btnCloseImageCredits && modalImageCredits) {
+    btnCloseImageCredits.addEventListener('click', () => {
+      sound.pop();
+      modalImageCredits.classList.add('hidden');
+    });
+    modalImageCredits.addEventListener('click', (e) => {
+      if (e.target === modalImageCredits) modalImageCredits.classList.add('hidden');
     });
   }
 

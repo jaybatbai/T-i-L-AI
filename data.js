@@ -7,6 +7,8 @@
 //  - Mỗi nhân vật chỉ nằm trong MỘT gói.
 //  - Không đưa vào chính trị gia đương thời và nhân vật tôn giáo.
 // Khi sửa danh sách, kiểm tra trùng lặp bằng: node scripts/check-characters.js
+// Ảnh nhân vật nằm trong images.js (tự sinh). Sau khi thêm hoặc đổi tên nhân vật, chạy lại:
+//   node scripts/build-images.js
 const PRESET_THEMES = {
   SHOWBIZ: {
     id: 'SHOWBIZ',
@@ -78,13 +80,12 @@ const PRESET_THEMES = {
     shortName: 'Streamer/Creator',
     name: '🎮 Streamer & Creator',
     list: [
+      // Chỉ giữ những người đa số người chơi nhận ra, kể cả người không xem stream.
       // Việt Nam
-      'Độ Mixi', 'PewPew', 'Cris Devil Gamer', 'Xemesis', 'MisThy', 'Linh Ngọc Đàm', 'Thầy Giáo Ba',
-      'Optimus (streamer)', 'SofM', 'QNT', 'Rambo (streamer)', 'Mimosa', 'ViruSs', 'Bomman', 'Hùng Akira',
-      'Na Gây Mê', 'NTN Vlogs', 'Khoai Lang Thang', 'Chloe Nguyễn', 'Bà Tân Vlog', 'Duy Thẩm', 'Lê Bống',
+      'Độ Mixi', 'PewPew', 'Cris Devil Gamer', 'Xemesis', 'MisThy', 'Linh Ngọc Đàm', 'Thầy Giáo Ba', 'ViruSs',
+      'NTN Vlogs', 'Khoai Lang Thang', 'Chloe Nguyễn', 'Bà Tân Vlog', 'Duy Thẩm', 'Lê Bống',
       // Quốc tế
-      'MrBeast', 'IShowSpeed', 'Khaby Lame', 'PewDiePie', 'Ninja (streamer)', 'Kai Cenat', 'Logan Paul',
-      'Jake Paul', 'KSI', 'Zach King', 'Bella Poarch', 'Dream (Minecraft)'
+      'MrBeast', 'IShowSpeed', 'Khaby Lame', 'PewDiePie', 'Logan Paul', 'Jake Paul', 'Zach King', 'Bella Poarch'
     ]
   },
   MEME: {

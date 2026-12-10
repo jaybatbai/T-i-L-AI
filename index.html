@@ -323,6 +323,9 @@
 
     <!-- Grid Thẻ Người Chơi -->
     <div id="players-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 sm:gap-3"></div>
+    <div class="flex justify-end -mt-1">
+      <button id="btn-image-credits" class="hidden text-[10px] font-semibold text-slate-500 hover:text-indigo-300 transition">📷 Nguồn ảnh</button>
+    </div>
 
     <!-- Khu Vực Thao Tác & Biểu Quyết -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-3 flex-grow">
@@ -382,9 +385,12 @@
             <div id="vote-content-container" class="min-h-[56px] flex flex-col justify-center bg-slate-950/60 p-3.5 rounded-2xl border border-slate-800/80 mb-3">
               <p id="current-question-text" class="text-sm sm:text-base font-medium text-slate-200 italic">Chưa có câu hỏi nào trong lượt này...</p>
               
-              <div id="guess-verify-extra" class="hidden mt-2 pt-2 border-t border-slate-800 flex items-center justify-between text-xs">
+              <div id="guess-verify-extra" class="hidden mt-2 pt-2 border-t border-slate-800 flex items-center justify-between gap-2 text-xs">
                 <span class="text-slate-400">Nhân vật thật trên đầu họ:</span>
-                <span id="guess-real-char-name" class="font-extrabold text-amber-400 text-xs sm:text-sm px-2.5 py-0.5 rounded-lg bg-amber-500/10 border border-amber-500/20"></span>
+                <span class="flex items-center gap-2 min-w-0">
+                  <span id="guess-real-char-avatar" class="flex-shrink-0"></span>
+                  <span id="guess-real-char-name" class="font-extrabold text-amber-400 text-xs sm:text-sm px-2.5 py-0.5 rounded-lg bg-amber-500/10 border border-amber-500/20"></span>
+                </span>
               </div>
             </div>
           </div>
@@ -501,6 +507,9 @@
       </div>
 
       <div id="leaderboard-player-list" class="space-y-2 my-1 max-h-64 overflow-y-auto pr-1 custom-scrollbar"></div>
+      <div class="flex justify-end -mt-2">
+        <button id="btn-image-credits-lb" class="hidden text-[10px] font-semibold text-slate-500 hover:text-indigo-300 transition">📷 Nguồn ảnh</button>
+      </div>
 
       <div class="pt-2 border-t border-slate-800 flex justify-center">
         <button id="btn-leaderboard-restart" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-black py-3 rounded-2xl transition shadow-lg shadow-emerald-600/20 active:scale-98 hidden text-xs sm:text-sm">
@@ -511,6 +520,21 @@
           Đang chờ chủ phòng bắt đầu ván mới...
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL NGUỒN ẢNH -->
+  <div id="modal-image-credits" class="fixed inset-0 bg-slate-950/85 backdrop-blur-md z-[60] flex items-center justify-center p-3 sm:p-4 hidden">
+    <div class="w-full max-w-md bg-slate-900 border border-indigo-500/40 rounded-3xl p-4 sm:p-5 shadow-2xl flex flex-col max-h-[85vh]">
+      <div class="flex items-center justify-between pb-2.5 border-b border-slate-800 mb-3">
+        <div>
+          <h3 class="text-xs sm:text-sm font-black text-indigo-400 uppercase tracking-wider">📷 Nguồn ảnh nhân vật</h3>
+          <p class="text-[10px] text-slate-400">Ảnh tự do trên Wikimedia Commons. Bấm để xem tác giả, giấy phép và ảnh gốc.</p>
+        </div>
+        <button id="btn-close-image-credits" class="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-slate-200 transition text-xs">✕</button>
+      </div>
+      <div id="image-credits-list" class="flex-grow overflow-y-auto space-y-1.5 pr-1 custom-scrollbar"></div>
+      <p class="pt-2.5 mt-2.5 border-t border-slate-800 text-[10px] text-slate-500">Nhân vật có bản quyền (anime, hoạt hình, game...) không có ảnh tự do nên hiện biểu tượng của gói.</p>
     </div>
   </div>
 
@@ -586,6 +610,7 @@
 
   <!-- NHÚNG CÁC MODULE SCRIPT -->
   <script src="data.js"></script>
+  <script src="images.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

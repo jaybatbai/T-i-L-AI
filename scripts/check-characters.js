@@ -10,6 +10,17 @@ vm.runInNewContext(source, sandbox);
 const themes = sandbox.window.PRESET_THEMES;
 const defaults = sandbox.window.DEFAULT_PRESET_KEYS || [];
 
+// Ảnh nhân vật (images.js, tự sinh bởi scripts/build-images.js)
+const imagesPath = path.join(__dirname, '..', 'images.js');
+let images = null;
+if (fs.existsSync(imagesPath)) {
+  const imgSandbox = { window: {} };
+  vm.runInNewContext(fs.readFileSync(imagesPath, 'utf8'), imgSandbox);
+  images = imgSandbox.window.CHARACTER_IMAGES || {};
+}
+const allNames = new Set();
+let totalWithImage = 0;
+
 const MAX_LEN = 42;
 const problems = [];
 
@@ -33,10 +44,14 @@ for (const [key, theme] of Object.entries(themes)) {
     problems.push(`Gói ${key}: danh sách trống`);
     continue;
   }
-  console.log(`${key.padEnd(14)} ${String(theme.list.length).padStart(4)}  ${theme.name}`);
+  const withImage = images ? theme.list.filter(n => images[n]).length : 0;
+  totalWithImage += withImage;
+  const imageCol = images ? `  ${String(withImage).padStart(3)} ảnh` : '';
+  console.log(`${key.padEnd(14)} ${String(theme.list.length).padStart(4)}${imageCol}  ${theme.name}`);
   total += theme.list.length;
 
   for (const name of theme.list) {
+    allNames.add(name);
     const where = `${key}: "${name}"`;
     if (typeof name !== 'string' || name !== name.trim() || /\s{2,}/.test(name)) {
       problems.push(`${where} có khoảng trắng thừa`);
@@ -71,7 +86,19 @@ for (const key of defaults) {
   if (!themes[key]) problems.push(`DEFAULT_PRESET_KEYS chứa gói không tồn tại: ${key}`);
 }
 
-console.log(`${'TỔNG'.padEnd(14)} ${String(total).padStart(4)}  (${Object.keys(themes).length} gói)`);
+if (images) {
+  for (const [name, entry] of Object.entries(images)) {
+    if (!allNames.has(name)) {
+      problems.push(`images.js có ảnh cho "${name}" nhưng tên này không còn trong kho — chạy lại node scripts/build-images.js`);
+    }
+    const ok = Array.isArray(entry) && entry.length === 3 && entry.every(v => typeof v === 'string' && v) &&
+      /^(commons|vi|en)\/[^\s"'<>\\]+$/.test(entry[0]);
+    if (!ok) problems.push(`images.js: mục "${name}" sai định dạng`);
+  }
+}
+
+const imageTotal = images ? `  ${String(totalWithImage).padStart(3)} ảnh` : '';
+console.log(`${'TỔNG'.padEnd(14)} ${String(total).padStart(4)}${imageTotal}  (${Object.keys(themes).length} gói)`);
 
 if (problems.length) {
   console.error(`\n${problems.length} vấn đề:`);
