@@ -2828,9 +2828,9 @@ function renderModalPresetButtons() {
           ? 'bg-amber-500/20 border-amber-400 text-amber-300 ring-1 ring-amber-400/40 shadow-sm' 
           : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-600 hover:bg-slate-850 hover:text-slate-200'
       }">
-        <div class="flex items-center justify-between w-full mb-0.5">
-          <span class="truncate font-black text-xs">${escapeHtml(preset.name)}</span>
-          <span class="text-[10px] ${isSelected ? 'text-amber-300' : 'text-transparent'}">✓</span>
+        <div class="flex items-start justify-between w-full mb-0.5 gap-1">
+          <span class="font-black text-xs leading-snug line-clamp-2 break-words">${escapeHtml(preset.name)}</span>
+          <span class="text-[10px] flex-shrink-0 ${isSelected ? 'text-amber-300' : 'text-transparent'}">✓</span>
         </div>
         <span class="text-[10px] ${isSelected ? 'text-amber-400/80 font-medium' : 'text-slate-500'}">${preset.list.length} tên</span>
       </button>
@@ -2847,8 +2847,8 @@ function renderModalPresetButtons() {
           ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 ring-1 ring-cyan-400/40 shadow-sm' 
           : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-cyan-500/50 hover:bg-slate-850 hover:text-slate-200'
       }">
-        <div class="flex items-center justify-between w-full mb-0.5 gap-1">
-          <span class="truncate font-black text-xs">${escapeHtml(theme.name)}</span>
+        <div class="flex items-start justify-between w-full mb-0.5 gap-1">
+          <span class="font-black text-xs leading-snug line-clamp-2 break-words">${escapeHtml(theme.name)}</span>
           <div class="flex items-center gap-1 flex-shrink-0">
             <span class="text-[10px] ${isSelected ? 'text-cyan-300' : 'text-transparent'}">✓</span>
             <span onclick="deleteSheetTheme('${key}', event)" title="Xóa gói Sheet này" class="text-slate-500 hover:text-rose-400 font-bold px-1 rounded hover:bg-slate-800 transition">✕</span>
