@@ -71,11 +71,30 @@ const OVERRIDES = {
   'Hương Giang': { vi: ['Hương Giang (ca sĩ)', 'Nguyễn Hương Giang'], en: ['Hương Giang (singer)'] },
   'Thanh Hằng': { vi: ['Thanh Hằng (người mẫu)', 'Thanh Hằng'], en: [] },
   'Phạm Hương': { vi: ['Phạm Hương', 'Phạm Hương (hoa hậu)'], en: ['Phạm Hương'] },
+  'Thùy Chi': { vi: ['Thùy Chi', 'Thùy Chi (ca sĩ)'], en: [] },
+  'Bùi Anh Tuấn': { vi: ['Bùi Anh Tuấn (ca sĩ)', 'Bùi Anh Tuấn'], en: [] },
+  'Minh Hằng': { vi: ['Minh Hằng (ca sĩ)', 'Minh Hằng'], en: [] },
+  'Hoài Lâm': { vi: ['Hoài Lâm', 'Hoài Lâm (ca sĩ)'], en: [] },
+  'Quang Linh': { vi: ['Quang Linh (ca sĩ)', 'Quang Linh'], en: [] },
+  'Uyên Linh': { vi: ['Uyên Linh', 'Uyên Linh (ca sĩ)'], en: [] },
+  'Thành Lộc': { vi: ['Thành Lộc', 'Thành Lộc (nghệ sĩ)'], en: [] },
+  'Hữu Châu': { vi: ['Hữu Châu (nghệ sĩ)', 'Hữu Châu (diễn viên)', 'Hữu Châu'], en: [] },
+  'Hồng Vân': { vi: ['Hồng Vân (nghệ sĩ)', 'Hồng Vân (diễn viên)', 'Hồng Vân'], en: [] },
+  'Nhã Phương': { vi: ['Nhã Phương (diễn viên)', 'Nhã Phương'], en: [] },
+  'Tiểu Vy': { vi: ['Trần Tiểu Vy'], en: ['Trần Tiểu Vy'] },
+  'Kỳ Duyên (hoa hậu)': { vi: ['Nguyễn Cao Kỳ Duyên (hoa hậu)'], en: [] },
+  'Lan Khuê': { vi: ['Trần Ngọc Lan Khuê'], en: [], trust: true }, // mô tả "Siêu Mẫu", đã xem ảnh
+  'Minh Tú': { vi: ['Minh Tú (người mẫu)', 'Nguyễn Minh Tú (người mẫu)', 'Minh Tú'], en: [] },
+  'Ngọc Trinh': { vi: ['Ngọc Trinh (người mẫu)', 'Ngọc Trinh'], en: [] },
 
   // Sao Âu Mỹ
   'Drake': { vi: ['Drake (rapper)', 'Drake (nhạc sĩ)'], en: ['Drake (musician)'] },
   'Madonna': { vi: ['Madonna (ca sĩ)', 'Madonna'], en: ['Madonna'] },
   'Adele': { vi: ['Adele'], en: ['Adele'] },
+  'Pitbull': { vi: ['Pitbull (rapper)', 'Pitbull (ca sĩ)'], en: ['Pitbull (rapper)'] },
+  'Sia': { vi: ['Sia (ca sĩ)', 'Sia'], en: ['Sia'] },
+  'Chris Evans': { vi: ['Chris Evans (diễn viên)'], en: ['Chris Evans (actor)'] },
+  'Jennifer Lawrence': { file: 'Jennifer Lawrence SDCC 2015 X-Men.jpg' }, // ảnh trong bài: mặt quá nhỏ
 
   // Sao châu Á
   'Lisa (BLACKPINK)': { vi: ['Lisa (rapper)', 'Lisa (ca sĩ)'], en: ['Lisa (rapper)'] },
@@ -118,6 +137,38 @@ const OVERRIDES = {
   'Triệu Vy': { en: ['Zhao Wei'] },
   'Lâm Tâm Như': { en: ['Ruby Lin'] },
   'Hồ Ca': { en: ['Hu Ge'] },
+  'RM (BTS)': { vi: ['RM (rapper)', 'Kim Nam-joon'], en: ['RM (rapper)'] },
+  'Suga (BTS)': { vi: ['Suga (rapper)', 'Min Yoon-gi'], en: ['Suga (rapper)'] },
+  'J-Hope (BTS)': { vi: ['J-Hope', 'Jung Ho-seok'], en: ['J-Hope'] },
+  'Taeyang (BIGBANG)': { vi: ['Taeyang', 'Taeyang (ca sĩ)'], en: ['Taeyang'] },
+  'T.O.P (BIGBANG)': { vi: ['T.O.P (rapper)', 'T.O.P (ca sĩ)', 'Choi Seung-hyun'], en: ['T.O.P (entertainer)', 'T.O.P (rapper)'] },
+  'Baekhyun (EXO)': { vi: ['Baekhyun', 'Byun Baek-hyun'], en: ['Baekhyun'] },
+  'Sehun (EXO)': { vi: ['Sehun', 'Oh Se-hun'], en: ['Sehun'] },
+  'Irene (Red Velvet)': { vi: ['Irene (ca sĩ)', 'Bae Joo-hyun'], en: ['Irene (South Korean singer)', 'Irene (singer)'] },
+  'Tzuyu (TWICE)': { vi: ['Tzuyu', 'Châu Tử Du'], en: ['Tzuyu'] },
+  'Sana (TWICE)': { vi: ['Sana (ca sĩ)', 'Minatozaki Sana'], en: ['Sana (singer)'] },
+  'Suzy': { vi: ['Suzy (ca sĩ)', 'Bae Suzy'], en: ['Bae Suzy'] },
+  'HyunA': { vi: ['HyunA', 'Hyuna'], en: ['Hyuna'] },
+  'Haha (Running Man)': { vi: ['Haha (nghệ sĩ)', 'Haha (ca sĩ)'], en: ['Haha (entertainer)'] },
+  'Lê Minh (Leon Lai)': { vi: ['Lê Minh (ca sĩ)', 'Lê Minh (diễn viên)'], en: ['Leon Lai'] },
+  'Quách Phú Thành': { en: ['Aaron Kwok'] },
+  'Cổ Thiên Lạc': { en: ['Louis Koo'] },
+  'Trịnh Y Kiện': { en: ['Ekin Cheng'] },
+  'Tạ Đình Phong': { en: ['Nicholas Tse'] },
+  'Huỳnh Hiểu Minh': { en: ['Huang Xiaoming'] },
+  'Chương Tử Di': { en: ['Zhang Ziyi'] },
+  'Trương Mạn Ngọc': { en: ['Maggie Cheung'] },
+  'Thư Kỳ': { en: ['Shu Qi'] },
+  'Lâm Chí Linh': { en: ['Lin Chi-ling'] },
+  'Lâm Thanh Hà': { en: ['Brigitte Lin'] },
+  'Ngô Kinh': { en: ['Wu Jing (actor)'] },
+  'Dương Tử (diễn viên)': { vi: ['Dương Tử (diễn viên)', 'Dương Tử (diễn viên Trung Quốc)'], en: ['Yang Zi (actress)'] },
+  'Triệu Lộ Tư': { en: ['Zhao Lusi'] },
+  'Lộc Hàm': { en: ['Lu Han'] },
+  'Vương Tuấn Khải': { en: ['Karry Wang'] },
+  'Dịch Dương Thiên Tỉ': { en: ['Jackson Yee'] },
+  'Baifern Pimchanok': { vi: ['Pimchanok Luevisadpaibul', 'Baifern Pimchanok'], en: ['Pimchanok Luevisadpaibul'] },
+  'Bright Vachirawit': { vi: ['Vachirawit Chivaree', 'Bright Vachirawit'], en: ['Vachirawit Chivaree'] },
 
   // Meme: chỉ vài meme có ảnh tự do
   'Doge (Chó Shiba)': { vi: [], en: ['Doge (meme)', 'Kabosu (dog)'] },
@@ -159,11 +210,34 @@ const OVERRIDES = {
   'Diêu Minh (Yao Ming)': { vi: ['Diêu Minh'], en: ['Yao Ming'] },
   'Lâm Đan (cầu lông)': { vi: ['Lâm Đan'], en: ['Lin Dan'] },
   'Faker (LMHT)': { vi: ['Faker (game thủ)', 'Faker'], en: ['Faker (gamer)'] },
+  'Xuân Trường': { vi: ['Lương Xuân Trường'], en: ['Lương Xuân Trường'] },
+  'Văn Quyết': { vi: ['Nguyễn Văn Quyết'], en: ['Nguyễn Văn Quyết'] },
+  'Hoàng Đức': { vi: ['Nguyễn Hoàng Đức'], en: ['Nguyễn Hoàng Đức'] },
+  'Tuấn Hải': { vi: ['Phạm Tuấn Hải'], en: ['Phạm Tuấn Hải'] },
+  'Đình Bắc': { vi: ['Nguyễn Đình Bắc'], en: ['Nguyễn Đình Bắc'] },
+  'Nguyễn Tiến Minh (cầu lông)': { vi: ['Nguyễn Tiến Minh', 'Nguyễn Tiến Minh (vận động viên cầu lông)'], en: ['Nguyễn Tiến Minh'] },
+  'Nguyễn Huy Hoàng (bơi)': { vi: ['Nguyễn Huy Hoàng (vận động viên bơi lội)', 'Nguyễn Huy Hoàng (bơi lội)', 'Nguyễn Huy Hoàng (vận động viên)'], en: ['Nguyễn Huy Hoàng (swimmer)', 'Nguyễn Huy Hoàng'] },
+  'Xavi': { vi: ['Xavi', 'Xavi Hernández'], en: ['Xavi'] },
+  'Roberto Carlos': { vi: ['Roberto Carlos (cầu thủ bóng đá)', 'Roberto Carlos'], en: ['Roberto Carlos (footballer)', 'Roberto Carlos'] },
+  'Kim Yuna': { vi: ['Kim Yu-na', 'Kim Yuna'], en: ['Kim Yuna'] },
+  'Viktor Axelsen': { file: 'Viktor Axelsen (DEN) 2010.jpg' }, // ảnh trong bài: người quá nhỏ
 
   // Lịch sử Việt Nam
   'Vua Hùng': { vi: ['Hùng Vương'], en: [] },
   'Lê Lợi': { vi: ['Lê Lợi', 'Lê Thái Tổ'], en: [] },
   'Hải Thượng Lãn Ông': { vi: ['Hải Thượng Lãn Ông', 'Lê Hữu Trác'], en: [] },
+  'Ỷ Lan': { vi: ['Ỷ Lan', 'Linh Nhân Hoàng thái hậu'], en: [] },
+  'Huyền Trân Công Chúa': { vi: ['Huyền Trân công chúa', 'Huyền Trân'], en: ['Princess Huyền Trân'] },
+  'Lê Lai': { vi: ['Lê Lai', 'Lê Lai (danh tướng)'], en: [] },
+  'Đào Duy Từ': { file: 'Tượng Đào Duy Từ tại Từ đường Đào tộc Đông Trang miền Nam, 104 Đào Sư Tích, Dĩ An, Bình Dương.jpg' }, // bài viết dùng ảnh bia chữ
+  'Khúc Thừa Dụ': null, // chỉ có bản đồ
+  'Tô Hiến Thành': null, // chỉ có ảnh cổng đền
+  'Tú Xương': null, // chỉ có ảnh ngôi nhà, ngôi mộ
+  'Nguyễn Hoàng (Chúa Tiên)': { vi: ['Nguyễn Hoàng'], en: ['Nguyễn Hoàng'] },
+  'Ngọc Hân Công Chúa': { vi: ['Lê Ngọc Hân', 'Ngọc Hân công chúa'], en: [] },
+  'Hoàng Diệu': { vi: ['Hoàng Diệu', 'Hoàng Diệu (quan nhà Nguyễn)'], en: ['Hoàng Diệu'] },
+  'Tú Xương': { vi: ['Trần Tế Xương', 'Tú Xương'], en: ['Trần Tế Xương'] },
+  'Nam Phương Hoàng Hậu': { vi: ['Nam Phương Hoàng hậu', 'Nam Phương'], en: ['Empress Nam Phương'] },
 
   // Danh nhân thế giới
   'Nữ Hoàng Cleopatra': { vi: ['Cleopatra VII'], en: ['Cleopatra'] },
@@ -175,6 +249,104 @@ const OVERRIDES = {
   'Công Nương Diana': { vi: ['Diana, Vương phi xứ Wales'], en: ['Diana, Princess of Wales'] },
   'Nữ Hoàng Elizabeth II': { vi: ['Elizabeth II'], en: ['Elizabeth II'] },
   'Anh Em Nhà Wright': { vi: ['Anh em nhà Wright'], en: ['Wright brothers'] },
+  'Aristotle (A-ri-xtốt)': { vi: ['Aristoteles', 'Aristotle'], en: ['Aristotle'] },
+  'Tôn Tử': { vi: ['Tôn Tử'], en: ['Sun Tzu'] },
+  'Lý Bạch': { file: 'Libai touxiang.jpg' }, // tranh trong bài quá mờ ở cỡ ô
+  'Pharaoh Tutankhamun': { vi: ['Tutankhamun'], en: ['Tutankhamun'] },
+  'Hốt Tất Liệt': { en: ['Kublai Khan'] },
+  'Pyotr Đại Đế': { vi: ['Pyotr I của Nga', 'Pyotr Đại đế'], en: ['Peter the Great'] },
+  'Nữ Hoàng Victoria': { vi: ['Victoria của Anh', 'Nữ vương Victoria'], en: ['Queen Victoria'] },
+  'Bach': { vi: ['Johann Sebastian Bach'], en: ['Johann Sebastian Bach'] },
+  'Chopin': { vi: ['Frédéric Chopin'], en: ['Frédéric Chopin'] },
+  'Tchaikovsky': { vi: ['Pyotr Ilyich Tchaikovsky'], en: ['Pyotr Ilyich Tchaikovsky'] },
+  'Alexandre Dumas': { vi: ['Alexandre Dumas (cha)', 'Alexandre Dumas'], en: ['Alexandre Dumas'] },
+  'Anh Em Nhà Grimm': { vi: ['Anh em nhà Grimm'], en: ['Brothers Grimm'] },
+  'Lev Tolstoy': { vi: ['Lev Nikolayevich Tolstoy', 'Lev Tolstoy'], en: ['Leo Tolstoy'] },
+  'Maxim Gorky': { vi: ['Maksim Gorky', 'Maxim Gorky'], en: ['Maxim Gorky'] },
+  'Lỗ Tấn': { en: ['Lu Xun'] },
+  'Kim Dung (nhà văn)': { vi: ['Kim Dung'], en: ['Jin Yong'] },
+  'Dmitri Mendeleev': { vi: ['Dmitri Ivanovich Mendeleev', 'Dmitri Mendeleev'], en: ['Dmitri Mendeleev'] },
+  'Robert Oppenheimer': { vi: ['J. Robert Oppenheimer', 'Robert Oppenheimer'], en: ['J. Robert Oppenheimer'] },
+  'Ông Già KFC (Colonel Sanders)': { vi: ['Harland Sanders', 'Colonel Sanders'], en: ['Colonel Sanders'] },
+  'Lý Gia Thành': { en: ['Li Ka-shing'] },
+
+  // Kiếm hiệp & cổ trang: nhân vật lịch sử Trung Hoa, tranh cổ đã hết bản quyền
+  'Đát Kỷ (Phong Thần)': { vi: ['Đát Kỷ'], en: ['Daji'] },
+  'Vương Chiêu Quân': { en: ['Wang Zhaojun'] },
+  'Dương Quý Phi': { en: ['Yang Guifei'] },
+  'Hạng Vũ': { en: ['Xiang Yu'] },
+  'Tôn Sách': { en: ['Sun Ce'] },
+  'Mã Siêu': { en: ['Ma Chao'] },
+  'Hoàng Trung': { en: ['Huang Zhong'] },
+  'Đổng Trác': { en: ['Dong Zhuo'] },
+  'Hoa Đà': { en: ['Hua Tuo'] },
+  'Tống Giang (Thủy Hử)': { vi: ['Tống Giang'], en: ['Song Jiang'] },
+  'Võ Tòng (Thủy Hử)': { vi: ['Võ Tòng'], en: ['Wu Song'] },
+  'Lỗ Trí Thâm (Thủy Hử)': { vi: ['Lỗ Trí Thâm'], en: ['Lu Zhishen'] },
+  'Lâm Xung (Thủy Hử)': { vi: ['Lâm Xung'], en: ['Lin Chong'] },
+  'Phan Kim Liên (Thủy Hử)': { vi: ['Phan Kim Liên'], en: ['Pan Jinlian'] },
+
+  // Cổ tích & thần thoại: phần lớn là tranh minh hoạ / tượng đã hết bản quyền
+  'Cô Bé Quàng Khăn Đỏ': { vi: ['Cô bé quàng khăn đỏ'], en: ['Little Red Riding Hood'] },
+  'Hansel Và Gretel': { vi: ['Hansel và Gretel'], en: ['Hansel and Gretel'] },
+  'Công Chúa Ngủ Trong Rừng': { vi: ['Người đẹp ngủ trong rừng', 'Công chúa ngủ trong rừng'], en: ['Sleeping Beauty'] },
+  'Hoàng Tử Ếch': { vi: ['Hoàng tử ếch'], en: ['The Frog Prince'] },
+  'Jack (Cây Đậu Thần)': { vi: ['Jack và cây đậu thần'], en: ['Jack and the Beanstalk'] },
+  'Vịt Con Xấu Xí': { vi: ['Vịt con xấu xí'], en: ['The Ugly Duckling'] },
+  'Cô Bé Bán Diêm': { vi: ['Cô bé bán diêm'], en: ['The Little Match Girl'] },
+  'Bà Chúa Tuyết': { vi: ['Bà chúa tuyết'], en: ['The Snow Queen'] },
+  'Nàng Công Chúa Và Hạt Đậu': { vi: ['Nàng công chúa và hạt đậu'], en: ['The Princess and the Pea'] },
+  'Chú Lính Chì Dũng Cảm': { vi: ['Chú lính chì dũng cảm'], en: ['The Steadfast Tin Soldier'] },
+  'Ali Baba': { vi: ['Ali Baba và bốn mươi tên cướp', 'Ali Baba'], en: ['Ali Baba'] },
+  'Thủy Thủ Sinbad': { vi: ['Sinbad', 'Thủy thủ Sinbad'], en: ['Sinbad the Sailor'] },
+  'Ông Già Noel': { vi: ['Ông già Noel'], en: ['Santa Claus'] },
+  'Robin Hood': { file: 'Robin Hood Statue - geograph.org.uk - 4146666.jpg' }, // tượng ở Nottingham
+  'Vua Arthur': { vi: ['Vua Arthur'], en: ['King Arthur'] },
+  'Pháp Sư Merlin': { vi: ['Merlin'], en: ['Merlin'] },
+  'Romeo (Romeo Và Juliet)': { vi: ['Romeo'], en: ['Romeo Montague'] },
+  'Juliet (Romeo Và Juliet)': { vi: ['Juliet'], en: ['Juliet Capulet'] },
+  'Don Quixote (Đôn Ki-hô-tê)': { file: 'Statues of Don Quixote and Sancho Panza.jpg' }, // bài viết dùng trang bìa sách
+  'Robinson Crusoe': { file: '05 Illustration by Walter Paget for fine-art Cassell edition (1891) of Robinson Crusoe - by courtesy of British Library.jpg' },
+  'Gulliver': { file: 'Gullivers Travels 1913 cover.jpg' },
+  "D'Artagnan (Ba Chàng Lính Ngự Lâm)": { vi: ["D'Artagnan", 'Ba chàng lính ngự lâm'], en: ["d'Artagnan (character)", 'The Three Musketeers'] },
+  'Bá Tước Monte Cristo': { file: 'Edmond Dantès.JPG' },
+  'Jean Valjean (Những Người Khốn Khổ)': { vi: ['Jean Valjean'], en: ['Jean Valjean'] },
+  'Quasimodo (Thằng Gù Nhà Thờ Đức Bà)': { file: 'Quasimodo by Antoine Wiertz.jpg' },
+  'Quái Vật Frankenstein': { vi: ['Quái vật của Frankenstein', 'Quái vật Frankenstein'], en: ["Frankenstein's monster"] },
+  'Tom Sawyer': { vi: ['Tom Sawyer'], en: ['Tom Sawyer'] },
+  'Alice (Xứ Sở Thần Tiên)': { vi: ['Alice (Alice ở xứ sở thần tiên)', 'Alice (nhân vật)'], en: ["Alice (Alice's Adventures in Wonderland)"] },
+  'Dorothy (Phù Thủy Xứ Oz)': { vi: ['Dorothy Gale'], en: ['Dorothy Gale'] },
+  'Mowgli (Cậu Bé Rừng Xanh)': { vi: ['Mowgli'], en: ['Mowgli'] },
+  'Zorro': { file: 'FairbanksMarkofZorro.jpg' }, // áp phích phim 1920, bài viết chỉ có logo
+  'Thần Zeus': { file: 'Head Zeus NAMA3377.jpg' }, // ảnh trong bài là bình vẽ Kadmos
+  'Thần Poseidon': { vi: ['Poseidon'], en: ['Poseidon'] },
+  'Thần Hades': { vi: ['Hades'], en: ['Hades'] },
+  'Nữ Thần Athena': { vi: ['Athena'], en: ['Athena'] },
+  'Thần Vệ Nữ (Aphrodite)': { file: 'Venus botticelli detail.jpg' }, // chân dung thay cho tượng khoả thân
+  'Thần Tình Yêu Cupid': { vi: ['Cupid'], en: ['Cupid'] },
+  'Medusa': { file: 'Medusa head attributed to Gianlorenzo Bernini (Rome).jpg' },
+  'Achilles': { vi: ['Achilles'], en: ['Achilles'] },
+  'Odysseus': { vi: ['Odysseus'], en: ['Odysseus'] },
+  'Pandora': { file: 'Dante Gabriel Rossetti - Pandora.jpg' }, // tranh có mặc áo, cầm chiếc hộp
+  'Prometheus': { vi: ['Prometheus'], en: ['Prometheus'] },
+
+  // Động vật: tên tiếng Việt trùng từ thường hoặc chỉ cả một nhóm loài
+  'Hải Cẩu': { vi: ['Họ Hải cẩu thật sự'], en: ['Earless seal'] }, // "Hải cẩu" là trang định hướng
+  'Con Nai': { file: 'Sambar Corbett India Dec19 D72 12585.jpg' }, // ảnh trong bài chỉ có GFDL
+  'Châu Chấu': { file: 'Short-horned grasshopper (Rhytidochrota risaraldae) female.jpg' }, // ảnh trong bài chỉ có GFDL
+  'Gấu Mèo': { vi: ['Gấu mèo Bắc Mỹ', 'Gấu mèo'], en: ['Raccoon'] },
+  'Alpaca (Lạc Đà Không Bướu)': { vi: ['Alpaca', 'Lạc đà Alpaca'], en: ['Alpaca'] },
+  'Con Lười': { vi: ['Lười', 'Con lười'], en: ['Sloth'] },
+  'Hải Mã (Con Moóc)': { vi: ['Moóc', 'Hải mã'], en: ['Walrus'] },
+  'Con Mực': { vi: ['Mực ống', 'Mực (động vật)'], en: ['Squid'] },
+  'Con Cò': { vi: ['Cò trắng', 'Cò'], en: ['Little egret'] },
+  'Chim Bồ Câu': { file: 'Feral pigeon (Columba livia domestica), 2017-05-27.jpg' }, // ảnh trong bài ghép nhiều loài
+  'Chim Sẻ': { vi: ['Sẻ nhà', 'Chim sẻ'], en: ['House sparrow'] },
+  // Ảnh trong bài ghép nhiều loài hoặc là tranh vẽ cả trang: chọn một ảnh chụp rõ
+  'Linh Cẩu': { file: 'Hiena manchada (Crocuta crocuta), parque nacional de Tarangire, Tanzania, 2024-05-25, DD 24.jpg' },
+  'Cá Nóc': { file: 'Pez globo (Arothron diadematus), mar Rojo, Egipto, 2023-04-17, DD 155.jpg' },
+  'Chim Ruồi': { file: 'Cinnamon hummingbird (Amazilia rutila) in flight Los Tarrales.jpg' },
+  'Chuồn Chuồn': { file: 'Ruddy darter dragonfly (Sympetrum sanguineum) adult male head.jpg' },
 
   // Ảnh tự tìm bị sai (bài trùng tên: rượu gin, ngôi sao, hòn đảo...) hoặc không phải hình nhân vật
   'Gin (Conan)': null,
@@ -338,13 +510,15 @@ const PACK_RULES = {
   INTL_STARS: new RegExp(PERSON_WORDS + '|DJ|đầu bếp|chef|doanh nhân|businesswoman|socialite', 'i'),
   ASIAN_STARS: new RegExp(PERSON_WORDS, 'i'),
   STREAMER: new RegExp(PERSON_WORDS + '|streamer|youtuber|youtube|vlogger|tiktok|content creator|internet|game thủ|gamer|magician|ảo thuật|boxer|wrestler|influencer|blogger|social media', 'i'),
-  SPORTS: /cầu thủ|vận động viên|huấn luyện|võ sĩ|võ thuật|tay vợt|kỳ thủ|xạ thủ|bắn súng|tuyển thủ|thể thao|bóng|quần vợt|đua xe|điền kinh|cầu lông|cờ vua|bơi|footballer|player|athlete|coach|manager|boxer|fighter|martial|tennis|basketball|swimmer|sprinter|runner|driver|racer|golfer|gymnast|chess|badminton|esports|gamer|baseball|grandmaster|shooter|tay đua|công thức 1|formula/i,
+  SPORTS: /cầu thủ|vận động viên|huấn luyện|võ sĩ|võ thuật|tay vợt|kỳ thủ|xạ thủ|bắn súng|tuyển thủ|thể thao|bóng|quần vợt|đua xe|điền kinh|cầu lông|cờ vua|bơi|footballer|player|athlete|coach|manager|boxer|fighter|martial|tennis|basketball|swimmer|sprinter|runner|driver|racer|golfer|gymnast|chess|badminton|esports|gamer|baseball|grandmaster|shooter|tay đua|công thức 1|formula|skater|trượt băng|snooker/i,
   ANIMALS: /loài|giống|breed|động vật|chi |họ |bộ |lớp |phân|nhóm|thú|chim|côn trùng|bò sát|cá |species|genus|family|order|animal|mammal|bird|insect|reptile|thần thoại|huyền thoại|truyền thuyết|sinh vật|khủng long|mythical|legendary|creature/i
 };
 // Nhân vật hư cấu: mô tả phải nói về một nhân vật, không phải bộ phim/trò chơi/từ thường trùng tên
 const FICTION = /nhân vật|hư cấu|character|fictional|protagonist|antagonist|heroine|superhero|siêu anh hùng|villain|phản diện|mascot|linh vật|puppet|muppet|doll|búp bê|robot|monster|quái vật|kaiju|thám tử|detective|meme|internet|legendary|truyền thuyết|cổ tích|fairy|folk tale|dân gian/i;
 for (const pack of ['GAME', 'CARTOON', 'ANIME', 'HEROES', 'MOVIES']) PACK_RULES[pack] = FICTION;
 PACK_RULES.MEME = new RegExp(FICTION.source + '|' + PERSON_WORDS + '|chef|đầu bếp|hiện tượng mạng|celebrity', 'i');
+// Cổ tích, truyện kinh điển, thần thoại: bài có thể là về truyện chứ không phải nhân vật, vẫn xem tay
+PACK_RULES.WORLD_TALES = new RegExp(FICTION.source + '|thần|god|deity|titan|myth|hero|anh hùng|novel|tiểu thuyết|tale|story|truyện|play|kịch|literary|văn học|legend|epic|sử thi', 'i');
 
 // Không nhận tập tin là chữ ký, logo, bản đồ, cờ, huy hiệu, hình vẽ vector...
 const BAD_FILE = /\.svg$|signature|autograph|chữ[ _]ký|chu[ _]ky|logo|wordmark|coat[ _]of[ _]arms|seal[ _]of|emblem|flag[ _]of|locator|_map|map_|bản[ _]đồ|ban[ _]do|\.pdf$|\.djvu$|\.ogg$|\.webm$|\.ogv$/i;
@@ -551,7 +725,7 @@ function cleanAuthor(html) {
   return s || 'Không rõ';
 }
 
-const FREE_LICENSE = /^(cc|public domain|pd|attribution|copyrighted free use|no restrictions|fal|free art|ogl|open government|beerware|mit|bsd|apache|kogl|etalab)/i;
+const FREE_LICENSE = /^(cc|public domain|phạm vi công cộng|pd|attribution|copyrighted free use|no restrictions|fal|free art|ogl|open government|beerware|mit|bsd|apache|kogl|etalab)/i;
 
 // Chọn bài Wikipedia (và ảnh tự do của bài) cho từng nhân vật
 async function resolveEntries() {
