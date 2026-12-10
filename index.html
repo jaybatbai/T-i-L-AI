@@ -47,6 +47,10 @@
     .floating-emoji {
       animation: float-reaction 1.6s cubic-bezier(0.25, 1, 0.5, 1) forwards;
     }
+    /* Màn chơi có nút âm thanh trong thanh trên: ẩn nút nổi ở góc để khỏi đè lên mã phòng */
+    body:has(#screen-game:not(.hidden)) #btn-toggle-sound {
+      display: none;
+    }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col items-center justify-start p-3 sm:p-6 selection:bg-amber-500 selection:text-slate-950 relative overflow-x-hidden">
@@ -62,8 +66,8 @@
 
   <!-- Nút Âm Thanh Toàn Cục -->
   <button id="btn-toggle-sound" class="fixed top-4 left-4 z-40 p-2.5 rounded-2xl bg-slate-900/80 border border-slate-800 text-slate-300 hover:text-amber-400 backdrop-blur-md transition active:scale-95 shadow-lg flex items-center gap-1.5 text-xs font-bold">
-    <span id="sound-icon">🔊</span>
-    <span id="sound-text" class="hidden sm:inline">Bật âm</span>
+    <span id="sound-icon" data-sound-icon>🔊</span>
+    <span id="sound-text" data-sound-text class="hidden sm:inline">Bật âm</span>
   </button>
 
   <!-- Thanh Thả Reaction Nổi -->
@@ -282,10 +286,13 @@
   <!-- MÀN HÌNH 3: BÀN CHƠI CHÍNH -->
   <div id="screen-game" class="w-full max-w-5xl hidden flex-grow flex flex-col gap-3.5 pb-16">
     
-    <!-- Top Bar -->
+    <!-- Top Bar: có nút âm thanh riêng, nút nổi ở góc được ẩn khi vào màn chơi để khỏi đè lên thanh này -->
     <div class="flex flex-wrap gap-2 justify-between items-center bg-slate-900/90 border border-slate-800 backdrop-blur-xl px-4 py-2.5 rounded-2xl shadow-lg">
       <div class="flex items-center gap-2">
-        <span class="text-[11px] font-bold text-slate-400">Phòng:</span>
+        <button id="btn-toggle-sound-game" title="Bật/tắt âm thanh" class="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-amber-400 transition text-[11px] border border-slate-700 flex-shrink-0">
+          <span data-sound-icon>🔊</span>
+        </button>
+        <span class="hidden sm:inline text-[11px] font-bold text-slate-400">Phòng:</span>
         <span id="game-room-code" class="font-black text-amber-400 tracking-wider font-mono text-sm sm:text-base"></span>
         <button id="btn-copy-code-game" title="Sao chép mã" class="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-slate-200 transition text-[10px] border border-slate-700">
           📋
@@ -529,12 +536,12 @@
       <div class="flex items-center justify-between pb-2.5 border-b border-slate-800 mb-3">
         <div>
           <h3 class="text-xs sm:text-sm font-black text-indigo-400 uppercase tracking-wider">📷 Nguồn ảnh nhân vật</h3>
-          <p class="text-[10px] text-slate-400">Ảnh tự do trên Wikimedia Commons. Bấm để xem tác giả, giấy phép và ảnh gốc.</p>
+          <p class="text-[10px] text-slate-400">Ảnh tự do trên Wikimedia Commons: bấm để xem tác giả, giấy phép và ảnh gốc.</p>
         </div>
         <button id="btn-close-image-credits" class="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-slate-200 transition text-xs">✕</button>
       </div>
       <div id="image-credits-list" class="flex-grow overflow-y-auto space-y-1.5 pr-1 custom-scrollbar"></div>
-      <p class="pt-2.5 mt-2.5 border-t border-slate-800 text-[10px] text-slate-500">Nhân vật có bản quyền (anime, hoạt hình, game...) không có ảnh tự do nên hiện biểu tượng của gói.</p>
+      <p class="pt-2.5 mt-2.5 border-t border-slate-800 text-[10px] text-slate-500">Nhân vật có bản quyền (anime, hoạt hình, game...) không có ảnh tự do nên hiện biểu tượng của gói, trừ khi chủ phòng tự gắn link ảnh trong Kho nhân vật.</p>
     </div>
   </div>
 
@@ -578,13 +585,17 @@
         <div class="bg-slate-950/60 p-2 rounded-xl border border-slate-800">
           <span class="block text-[10px] font-bold text-amber-400 mb-1">✍️ Thêm nhân vật tự do</span>
           <div class="flex gap-1.5">
-            <input id="input-add-char" type="text" placeholder="Tên (cách nhau dấu phẩy)..." class="flex-grow bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-amber-400 text-slate-100 placeholder-slate-500">
+            <input id="input-add-char" type="text" placeholder="Tên, Tên... hoặc Tên | link ảnh" class="flex-grow bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-amber-400 text-slate-100 placeholder-slate-500">
             <button id="btn-add-char" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-2.5 py-1 rounded-lg text-xs transition flex-shrink-0">
               Thêm
             </button>
           </div>
         </div>
       </div>
+      <p class="text-[10px] text-slate-500 -mt-1.5 mb-2.5 px-1 leading-snug">
+        🖼 Gắn ảnh cho nhân vật: gõ <b class="text-slate-400">Tên | https://link-ảnh</b> vào ô Thêm, bấm 🖼 trên thẻ, hoặc ghi như vậy trong ô Google Sheet.
+        Người chơi tải ảnh thẳng từ trang chứa ảnh; bạn tự chịu trách nhiệm về bản quyền của ảnh mình gắn.
+      </p>
 
       <div class="flex items-center justify-between text-xs text-slate-400 pb-1.5 px-1 flex-wrap gap-2">
         <div class="flex items-center gap-2">

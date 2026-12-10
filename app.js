@@ -578,17 +578,53 @@ function getThemeKeyByCharacter(characterName) {
 // ẢNH NHÂN VẬT
 // images.js (tự sinh bởi scripts/build-images.js) chứa ảnh có giấy phép tự do trên
 // Wikimedia Commons, kèm tác giả và giấy phép. Nhân vật không có ảnh hiện biểu tượng của gói.
+// Chủ phòng có thể tự gắn link ảnh cho nhân vật (Kho nhân vật): ảnh đó đi kèm nhân vật
+// theo đúng đường của nhân vật (mã hoá riêng từng người), và được ưu tiên hơn ảnh Commons.
 // Chỉ hiện ảnh cho nhân vật mà người xem được phép thấy: '???' là nhân vật của chính mình.
 // ==========================================
 const IMAGE_ORIGINAL_BASE = 'https://upload.wikimedia.org/wikipedia/';
 const IMAGE_THUMB_BASE = 'https://thumb.wikimedia.org/wikipedia/';
+const CUSTOM_IMAGE_MAX_LENGTH = 300; // link dài làm tin nhắn ntfy (tối đa ~4 KB) vượt giới hạn
 const failedImageUrls = new Set();
 let characterImageIndex = null;
 let characterEmojiIndex = null;
-let shownImageNames = [];
+let shownImageEntries = [];
 
 function normalizeCharKey(name) {
   return String(name || '').normalize('NFC').trim().toLowerCase();
+}
+
+// Link ảnh tự thêm: chỉ nhận https, không khoảng trắng hay ký tự lạ, không quá dài.
+// Dùng cả khi chủ phòng nhập lẫn khi người chơi nhận link từ chủ phòng.
+function sanitizeImageUrl(value) {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  if (!text || text.length > CUSTOM_IMAGE_MAX_LENGTH || /[\s"'<>\\`]/.test(text)) return null;
+  let url;
+  try {
+    url = new URL(text);
+  } catch (e) {
+    return null;
+  }
+  if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) return null;
+  return url.href.length <= CUSTOM_IMAGE_MAX_LENGTH ? url.href : null;
+}
+
+// "Tên | link ảnh" -> { name, url }; url = null nếu không có link hoặc link không hợp lệ
+function parseNameWithImage(text) {
+  const raw = String(text || '');
+  const bar = raw.indexOf('|');
+  if (bar < 0) return { name: raw.trim(), url: null, hasLink: false };
+  const link = raw.slice(bar + 1).trim();
+  return { name: raw.slice(0, bar).trim(), url: sanitizeImageUrl(link), hasLink: link !== '' };
+}
+
+function imageHostName(url) {
+  try {
+    return new URL(url).hostname;
+  } catch (e) {
+    return '';
+  }
 }
 
 function imageFilePage(path) {
@@ -598,8 +634,13 @@ function imageFilePage(path) {
   return `https://${host}/wiki/File:${file}`;
 }
 
-function getCharacterImage(name) {
+// customUrl: link ảnh chủ phòng gắn cho nhân vật (nếu có), ưu tiên hơn ảnh Commons
+function getCharacterImage(name, customUrl) {
   if (!isRevealedCharacter(name)) return null;
+  const custom = sanitizeImageUrl(customUrl);
+  if (custom && !failedImageUrls.has(custom)) {
+    return { src: custom, custom: true, host: imageHostName(custom) };
+  }
   if (!characterImageIndex) {
     characterImageIndex = new Map();
     const table = window.CHARACTER_IMAGES || {};
@@ -644,16 +685,17 @@ window.handleCharacterImageError = function(img) {
 };
 
 // Ô ảnh vuông: ảnh nếu có, nếu không thì biểu tượng. sizeClass quyết định cỡ ô.
-// shown: Set ghi lại tên các nhân vật đang hiện ảnh (cho bảng "Nguồn ảnh").
-function characterAvatarHtml(value, sizeClass, shown) {
+// shown: Map tên -> ảnh đang hiện (cho bảng "Nguồn ảnh"). customUrl: ảnh chủ phòng tự gắn.
+function characterAvatarHtml(value, sizeClass, shown, customUrl) {
   let fallback;
   if (value === '???') fallback = '<span class="font-black font-mono text-amber-400">?</span>';
   else if (!isRevealedCharacter(value)) fallback = '<span>⏳</span>';
   else fallback = `<span>${escapeHtml(getCharacterEmoji(value))}</span>`;
 
-  const img = getCharacterImage(value);
-  if (img && shown) shown.add(value);
-  const imgHtml = img ? `<img src="${escapeHtml(img.src)}" alt="" title="${escapeHtml(`Ảnh: ${img.author} · ${img.license} · Wikimedia Commons`)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="absolute inset-0 w-full h-full object-cover" style="object-position:50% 25%" onerror="handleCharacterImageError(this)">` : '';
+  const img = getCharacterImage(value, customUrl);
+  if (img && shown) shown.set(value, img);
+  const credit = img && (img.custom ? `Ảnh do chủ phòng thêm · ${img.host}` : `Ảnh: ${img.author} · ${img.license} · Wikimedia Commons`);
+  const imgHtml = img ? `<img src="${escapeHtml(img.src)}" alt="" title="${escapeHtml(credit)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="absolute inset-0 w-full h-full object-cover" style="object-position:50% 25%" onerror="handleCharacterImageError(this)">` : '';
 
   return `<span class="relative ${sizeClass} rounded-xl overflow-hidden bg-slate-800/80 border border-slate-700/70 flex items-center justify-center flex-shrink-0 select-none" aria-hidden="true">${fallback}${imgHtml}</span>`;
 }
@@ -669,9 +711,20 @@ function openImageCredits() {
   const modal = document.getElementById('modal-image-credits');
   const list = document.getElementById('image-credits-list');
   if (!modal || !list) return;
-  const rows = shownImageNames.map(name => {
-    const img = getCharacterImage(name);
+  const rows = shownImageEntries.map(([name, shownImg]) => {
+    // Ảnh có thể đã lỗi sau khi bảng được dựng: lấy lại (ảnh lỗi bị bỏ, ảnh tự thêm lỗi thì về ảnh Commons)
+    const img = getCharacterImage(name, shownImg.custom ? shownImg.src : null);
     if (!img) return '';
+    if (img.custom) {
+      return `
+      <div class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/80 border border-slate-800">
+        <img src="${escapeHtml(img.src)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" style="object-position:50% 25%">
+        <span class="overflow-hidden text-left">
+          <b class="block text-xs text-slate-100 truncate">${escapeHtml(name)}</b>
+          <span class="block text-[11px] text-slate-400 truncate">Ảnh do chủ phòng thêm · ${escapeHtml(img.host)}</span>
+        </span>
+      </div>`;
+    }
     return `
       <a href="${escapeHtml(img.page)}" target="_blank" rel="noopener noreferrer" class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-indigo-500/60 transition">
         <img src="${escapeHtml(img.src)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" style="object-position:50% 25%">
@@ -691,6 +744,7 @@ function openImageCredits() {
 // ==========================================
 const STORAGE_KEY_PRESETS = 'whoami_selected_preset_keys_v4';
 const STORAGE_KEY_CUSTOM = 'whoami_custom_character_list_v4';
+const STORAGE_KEY_CUSTOM_IMAGES = 'whoami_custom_character_images_v1';
 const STORAGE_KEY_SHEET_THEMES = 'whoami_sheet_themes_v4';
 const STORAGE_KEY_NOTEPAD = 'whoami_private_notepad_content';
 const STORAGE_KEY_CATALOG_VERSION = 'whoami_catalog_version';
@@ -704,6 +758,7 @@ const SESSION_STORAGE_KEY = 'whoami_active_session_v8';
 
 let selectedPresetKeys = defaultPresetKeys();
 let customCharacters = [];
+let customImages = {}; // tên đã chuẩn hoá -> link ảnh chủ phòng tự gắn
 let sheetThemes = {};
 let currentCharacterPool = [];
 let currentThemeName = 'Sao Việt';
@@ -761,6 +816,22 @@ function loadCharacterPool() {
   const savedPresets = localStorage.getItem(STORAGE_KEY_PRESETS);
   const savedCustom = localStorage.getItem(STORAGE_KEY_CUSTOM);
   const savedSheetThemes = localStorage.getItem(STORAGE_KEY_SHEET_THEMES);
+  const savedCustomImages = localStorage.getItem(STORAGE_KEY_CUSTOM_IMAGES);
+
+  if (savedCustomImages) {
+    try {
+      const parsed = JSON.parse(savedCustomImages);
+      customImages = {};
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        Object.entries(parsed).forEach(([key, url]) => {
+          const safe = sanitizeImageUrl(url);
+          if (safe) customImages[normalizeCharKey(key)] = safe;
+        });
+      }
+    } catch (e) {
+      customImages = {};
+    }
+  }
 
   if (savedSheetThemes) {
     try {
@@ -847,8 +918,42 @@ function saveCharacterPool() {
   localStorage.setItem(STORAGE_KEY_PRESETS, JSON.stringify(selectedPresetKeys));
   localStorage.setItem(STORAGE_KEY_CUSTOM, JSON.stringify(customCharacters));
   localStorage.setItem(STORAGE_KEY_SHEET_THEMES, JSON.stringify(sheetThemes));
+  localStorage.setItem(STORAGE_KEY_CUSTOM_IMAGES, JSON.stringify(customImages));
   updateCharacterVaultUI();
 }
+
+function customImageFor(name) {
+  return sanitizeImageUrl(customImages[normalizeCharKey(name)]) || null;
+}
+
+function customImageAppliesLaterNote() {
+  return isHost && serverState && serverState.state === 'PLAYING' ? ' (áp dụng từ ván sau)' : '';
+}
+
+// Gắn / đổi / xoá link ảnh cho một nhân vật trong kho (cả nhân vật có sẵn lẫn tự thêm)
+window.editCharacterImage = function(index) {
+  const name = currentCharacterPool[index];
+  if (!name) return;
+  const key = normalizeCharKey(name);
+  const current = customImages[key] || '';
+  const input = prompt(`Link ảnh cho "${name}" (bắt đầu bằng https://, tối đa ${CUSTOM_IMAGE_MAX_LENGTH} ký tự).\nĐể trống rồi bấm OK để xoá ảnh đã gắn.`, current);
+  if (input === null) return;
+  if (!input.trim()) {
+    if (current) {
+      delete customImages[key];
+      sound.pop();
+      saveCharacterPool();
+      showToast(`Đã xoá ảnh của ${name}${customImageAppliesLaterNote()}`);
+    }
+    return;
+  }
+  const url = sanitizeImageUrl(input);
+  if (!url) return showToast(`Link ảnh phải bắt đầu bằng https:// và không quá ${CUSTOM_IMAGE_MAX_LENGTH} ký tự.`);
+  customImages[key] = url;
+  sound.pop();
+  saveCharacterPool();
+  showToast(`Đã gắn ảnh cho ${name}${customImageAppliesLaterNote()}`);
+};
 
 window.togglePresetTheme = function(presetKey) {
   const themeObj = (window.PRESET_THEMES && window.PRESET_THEMES[presetKey]) || sheetThemes[presetKey];
@@ -1332,7 +1437,8 @@ function isPublicCharacter(state, player) {
   return state.state === 'ENDED' || player.hasGuessedCorrectly || player.isSpectator;
 }
 
-function buildPublicState(full, logTail) {
+// withImages = false: bỏ link ảnh tự thêm khi trạng thái quá lớn so với giới hạn của ntfy
+function buildPublicState(full, logTail, withImages = true) {
   const cq = full.currentQuestion;
   return {
     code: full.code,
@@ -1362,6 +1468,7 @@ function buildPublicState(full, logTail) {
       id: p.id,
       name: p.name,
       character: isPublicCharacter(full, p) ? p.character : null,
+      img: withImages && p.img && isPublicCharacter(full, p) ? p.img : undefined,
       hasGuessedCorrectly: p.hasGuessedCorrectly,
       questionsAskedCount: p.questionsAskedCount || 0,
       finishRank: p.finishRank,
@@ -1372,13 +1479,23 @@ function buildPublicState(full, logTail) {
   };
 }
 
-// Dựng dữ liệu hiển thị từ trạng thái công khai + bảng nhân vật bí mật của mình
-function buildViewState(pub, chars, amHost, logs) {
+// Dựng dữ liệu hiển thị từ trạng thái công khai + bảng nhân vật (và ảnh tự thêm) bí mật của mình
+function buildViewState(pub, chars, amHost, logs, imgs) {
   const lookup = (p) => {
     if (p.character != null) return p.character;
     if (pub.state === 'LOBBY') return null;
     if (p.id === myId) return '???';
     return (chars && chars[p.id]) || '...';
+  };
+  // Ảnh tự thêm: nhân vật đã lộ lấy từ trạng thái công khai, còn lại từ bảng bí mật (không bao giờ của mình).
+  // Trạng thái công khai quá lớn có thể thiếu ảnh: khi đó dùng ảnh bí mật nếu đúng là nhân vật đó.
+  const secretImage = (p) => (imgs && sanitizeImageUrl(imgs[p.id])) || null;
+  const lookupImage = (p) => {
+    if (p.character != null) {
+      return sanitizeImageUrl(p.img) || (chars && chars[p.id] === p.character ? secretImage(p) : null);
+    }
+    if (pub.state === 'LOBBY' || p.id === myId) return null;
+    return secretImage(p);
   };
 
   const cq = pub.currentQuestion;
@@ -1392,12 +1509,14 @@ function buildViewState(pub, chars, amHost, logs) {
     activePlayerId: pub.players[pub.turnIndex]?.id,
     currentQuestion: cq ? {
       ...cq,
-      actualCharacter: asker ? lookup(asker) : '...'
+      actualCharacter: asker ? lookup(asker) : '...',
+      actualImage: asker ? lookupImage(asker) : null
     } : null,
     players: pub.players.map(p => ({
       ...p,
       isYou: p.id === myId,
-      character: lookup(p)
+      character: lookup(p),
+      customImage: lookupImage(p)
     })),
     logs
   };
@@ -1735,15 +1854,34 @@ function buildSecretsFor(viewerId) {
   return chars;
 }
 
+// Ảnh tự thêm đi cùng đúng những nhân vật trong buildSecretsFor (không bao giờ có ảnh của người nhận)
+function buildSecretImagesFor(viewerId) {
+  const imgs = {};
+  serverState.players.forEach(p => {
+    if (p.id === viewerId || !p.character || !p.img || isPublicCharacter(serverState, p)) return;
+    imgs[p.id] = p.img;
+  });
+  return imgs;
+}
+
 async function hostSendWelcome(targetId) {
   const peer = hostPeers[targetId];
   if (!peer) return false;
   const sv = serverState.secretsVer;
-  const enc = await encryptJson(peer.key, { chars: buildSecretsFor(targetId) }, cipherContext('h2c', targetId));
+  const chars = buildSecretsFor(targetId);
+  const imgs = buildSecretImagesFor(targetId);
   const he = hostIdentity.ecdhPub;
   const hs = hostIdentity.signPub;
-  const sig = await signString(hostIdentity.signPriv, `WELCOME|${currentRoomCode}|${targetId}|${he}|${hs}|${sv}|${enc.iv}|${enc.ct}`);
-  return publishRaw(JSON.stringify({ t: 'WELCOME', s: myId, to: targetId, he, hs, sv, iv: enc.iv, ct: enc.ct, sig }));
+  for (;;) {
+    const ids = Object.keys(imgs);
+    const enc = await encryptJson(peer.key, ids.length ? { chars, imgs } : { chars }, cipherContext('h2c', targetId));
+    const sig = await signString(hostIdentity.signPriv, `WELCOME|${currentRoomCode}|${targetId}|${he}|${hs}|${sv}|${enc.iv}|${enc.ct}`);
+    const body = JSON.stringify({ t: 'WELCOME', s: myId, to: targetId, he, hs, sv, iv: enc.iv, ct: enc.ct, sig });
+    if (byteLength(body) <= MAX_MESSAGE_BYTES || ids.length === 0) return publishRaw(body);
+    // Quá giới hạn tin nhắn: bỏ bớt ảnh tự thêm (link dài nhất trước), nhân vật thì luôn gửi đủ
+    const longest = ids.reduce((a, b) => (imgs[a].length >= imgs[b].length ? a : b));
+    delete imgs[longest];
+  }
 }
 
 function hostDistributeSecrets() {
@@ -2046,8 +2184,12 @@ function advanceHostTurn() {
 function renderHostView() {
   const pub = buildPublicState(serverState, Infinity);
   const chars = {};
-  serverState.players.forEach(p => { if (p.character) chars[p.id] = p.character; });
-  renderGameState(buildViewState(pub, chars, true, serverState.logs));
+  const imgs = {};
+  serverState.players.forEach(p => {
+    if (p.character) chars[p.id] = p.character;
+    if (p.img) imgs[p.id] = p.img;
+  });
+  renderGameState(buildViewState(pub, chars, true, serverState.logs, imgs));
 }
 
 // Mỗi thay đổi: tăng số phiên bản, vẽ lại ngay trên máy chủ phòng,
@@ -2107,8 +2249,15 @@ async function publishStateNow() {
   const peers = serverState.players.filter(p => p.id !== myId).map(p => hostPeers[p.id]).filter(Boolean);
   const compress = canCompress && peers.every(p => p.cz);
 
-  for (const tail of STATE_LOG_TAILS) {
-    const json = JSON.stringify(buildPublicState(serverState, tail));
+  // Quá lớn thì bớt nhật ký trước (vẫn giữ vài dòng mới nhất), rồi bỏ ảnh tự thêm của các
+  // nhân vật đã lộ (người chơi vẫn còn ảnh nhận riêng lúc chia), bất đắc dĩ mới bỏ hết nhật ký
+  const hasPublicImages = serverState.players.some(p => p.img && isPublicCharacter(serverState, p));
+  const attempts = [
+    ...(hasPublicImages ? STATE_LOG_TAILS.filter(tail => tail > 0).map(tail => [tail, true]) : []),
+    ...STATE_LOG_TAILS.map(tail => [tail, false])
+  ];
+  for (const [tail, withImages] of attempts) {
+    const json = JSON.stringify(buildPublicState(serverState, tail, withImages));
     const z = compress ? 1 : 0;
     const d = compress ? await deflateToB64(json) : json;
     const sig = await signString(hostIdentity.signPriv, `STATE|${currentRoomCode}|${z}|${d}`);
@@ -2341,7 +2490,12 @@ async function clientHandleWelcome(msg) {
     Object.entries((secrets && secrets.chars) || {}).forEach(([id, name]) => {
       if (id !== myId && typeof name === 'string') chars[id] = name;
     });
-    clientSecrets = { sv: msg.sv, chars };
+    const imgs = {};
+    Object.entries((secrets && secrets.imgs) || {}).forEach(([id, url]) => {
+      const safe = sanitizeImageUrl(url);
+      if (id !== myId && chars[id] && safe) imgs[id] = safe;
+    });
+    clientSecrets = { sv: msg.sv, chars, imgs };
   } catch (e) {
     console.warn('Không giải mã được dữ liệu bí mật:', e);
     return;
@@ -2470,7 +2624,7 @@ function mergeClientLogs(logs) {
 
 function renderClientView() {
   if (!clientLastPublicState) return;
-  renderGameState(buildViewState(clientLastPublicState, clientSecrets.chars, false, clientLogs));
+  renderGameState(buildViewState(clientLastPublicState, clientSecrets.chars, false, clientLogs, clientSecrets.imgs));
 }
 
 async function clientHandleHostAway(msg) {
@@ -2650,10 +2804,12 @@ function updateCharacterVaultUI() {
 
   modalCharTags.innerHTML = filtered.map((char) => {
     const realIndex = currentCharacterPool.indexOf(char);
+    const hasImage = !!customImages[normalizeCharKey(char)];
     return `
-      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700/80 text-xs font-semibold text-slate-200">
+      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900 border ${hasImage ? 'border-emerald-500/60' : 'border-slate-700/80'} text-xs font-semibold text-slate-200">
         <span>${escapeHtml(char)}</span>
-        <button onclick="removeCharacter(${realIndex})" class="text-slate-500 hover:text-rose-400 font-bold ml-1">✕</button>
+        <button onclick="editCharacterImage(${realIndex})" title="${hasImage ? 'Đổi hoặc xoá ảnh đã gắn' : 'Gắn link ảnh'}" class="ml-0.5 ${hasImage ? '' : 'opacity-30 hover:opacity-100'} transition">🖼</button>
+        <button onclick="removeCharacter(${realIndex})" class="text-slate-500 hover:text-rose-400 font-bold ml-0.5">✕</button>
       </span>
     `;
   }).join('');
@@ -2759,7 +2915,7 @@ function handleClientTimer(data) {
 
 function renderGameState(data) {
   currentRoomCode = data.roomCode;
-  const shownImages = new Set();
+  const shownImages = new Map();
   
   const badgeCurrentTheme = document.getElementById('badge-current-theme');
   const badgeLobbyTimer = document.getElementById('badge-lobby-timer');
@@ -2927,7 +3083,7 @@ function renderGameState(data) {
             <div class="p-2.5 rounded-xl bg-slate-950/80 border ${p.isYou ? 'border-amber-500/50 bg-amber-500/5' : 'border-slate-800'} flex items-center justify-between">
               <div class="flex items-center gap-2 overflow-hidden">
                 ${rankBadge}
-                ${characterAvatarHtml(p.character, 'w-9 h-9 text-lg', shownImages)}
+                ${characterAvatarHtml(p.character, 'w-9 h-9 text-lg', shownImages, p.customImage)}
                 <div class="overflow-hidden">
                   <div class="flex items-center gap-1">
                     <span class="font-black text-xs text-slate-100 truncate">${escapeHtml(p.name)}</span>
@@ -3005,7 +3161,7 @@ function renderGameState(data) {
             </div>
 
             <div class="w-full py-2 px-1 rounded-xl bg-slate-950 border border-slate-800/90 flex flex-col items-center justify-center gap-1.5 min-h-[46px] shadow-inner">
-              ${p.isSpectator ? '' : characterAvatarHtml(p.character, 'w-14 h-14 sm:w-16 sm:h-16 text-2xl sm:text-3xl', shownImages)}
+              ${p.isSpectator ? '' : characterAvatarHtml(p.character, 'w-14 h-14 sm:w-16 sm:h-16 text-2xl sm:text-3xl', shownImages, p.customImage)}
               <span class="font-extrabold text-xs sm:text-sm ${p.character === '???' ? 'text-amber-400 font-mono tracking-widest text-base' : (p.isSpectator ? 'text-slate-500 text-xs' : 'text-emerald-400')}">
                 ${escapeHtml(p.character)}
               </span>
@@ -3108,7 +3264,7 @@ function renderGameState(data) {
         if (!isMyTurn) {
           if (guessVerifyExtra) guessVerifyExtra.classList.remove('hidden');
           if (guessRealCharName) guessRealCharName.textContent = data.currentQuestion.actualCharacter;
-          setHtmlIfChanged(guessRealCharAvatar, characterAvatarHtml(data.currentQuestion.actualCharacter, 'w-9 h-9 text-lg', shownImages));
+          setHtmlIfChanged(guessRealCharAvatar, characterAvatarHtml(data.currentQuestion.actualCharacter, 'w-9 h-9 text-lg', shownImages, data.currentQuestion.actualImage));
         } else {
           if (guessVerifyExtra) guessVerifyExtra.classList.add('hidden');
         }
@@ -3187,10 +3343,10 @@ function renderGameState(data) {
     renderLogsUI(data.logs);
   }
 
-  shownImageNames = [...shownImages];
+  shownImageEntries = [...shownImages];
   ['btn-image-credits', 'btn-image-credits-lb'].forEach(id => {
     const btn = document.getElementById(id);
-    if (btn) btn.classList.toggle('hidden', shownImageNames.length === 0);
+    if (btn) btn.classList.toggle('hidden', shownImageEntries.length === 0);
   });
 }
 
@@ -3237,8 +3393,6 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   const btnToggleSound = document.getElementById('btn-toggle-sound');
-  const soundIcon = document.getElementById('sound-icon');
-  const soundText = document.getElementById('sound-text');
 
   const btnToggleNotepad = document.getElementById('btn-toggle-notepad');
   const panelNotepad = document.getElementById('panel-notepad');
@@ -3318,24 +3472,22 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  if (btnToggleSound) {
-    btnToggleSound.addEventListener('click', () => {
-      sound.muted = !sound.muted;
-      if (sound.muted) {
-        soundIcon.textContent = '🔇';
-        soundText.textContent = 'Tắt âm';
-        btnToggleSound.classList.add('text-slate-500');
-        btnToggleSound.classList.remove('text-slate-300', 'text-amber-400');
-      } else {
-        sound.init();
-        sound.pop();
-        soundIcon.textContent = '🔊';
-        soundText.textContent = 'Bật âm';
-        btnToggleSound.classList.remove('text-slate-500');
-        btnToggleSound.classList.add('text-amber-400');
-      }
+  // Hai nút âm thanh: nút nổi ở góc (màn đăng nhập, phòng chờ) và nút trong thanh trên của màn chơi
+  const soundButtons = [btnToggleSound, document.getElementById('btn-toggle-sound-game')].filter(Boolean);
+  soundButtons.forEach(btn => btn.addEventListener('click', () => {
+    sound.muted = !sound.muted;
+    if (!sound.muted) {
+      sound.init();
+      sound.pop();
+    }
+    soundButtons.forEach(b => {
+      b.querySelectorAll('[data-sound-icon]').forEach(el => { el.textContent = sound.muted ? '🔇' : '🔊'; });
+      b.querySelectorAll('[data-sound-text]').forEach(el => { el.textContent = sound.muted ? 'Tắt âm' : 'Bật âm'; });
+      b.classList.remove('text-slate-300');
+      b.classList.toggle('text-slate-500', sound.muted);
+      b.classList.toggle('text-amber-400', !sound.muted);
     });
-  }
+  }));
 
   if (btnOpenQuestionAssistant && modalQuestionAssistant) {
     btnOpenQuestionAssistant.addEventListener('click', () => {
@@ -3477,6 +3629,23 @@ document.addEventListener('DOMContentLoaded', () => {
     const val = inputAddChar.value.trim();
     if (!val) return;
 
+    // "Tên | link ảnh": một nhân vật kèm ảnh (không tách theo dấu phẩy vì link có thể chứa dấu phẩy).
+    // Tên đã có trong kho thì chỉ gắn ảnh cho tên đó.
+    if (val.includes('|')) {
+      const { name, url } = parseNameWithImage(val);
+      if (!name) return showToast('Thiếu tên nhân vật trước dấu |');
+      if (!url) return showToast(`Link ảnh phải bắt đầu bằng https:// và không quá ${CUSTOM_IMAGE_MAX_LENGTH} ký tự.`);
+      const existing = currentCharacterPool.find(c => normalizeCharKey(c) === normalizeCharKey(name));
+      if (!existing) customCharacters.unshift(name);
+      customImages[normalizeCharKey(name)] = url;
+      inputAddChar.value = '';
+      sound.pop();
+      rebuildCharacterPool();
+      renderModalPresetButtons();
+      showToast((existing ? `Đã gắn ảnh cho ${existing}` : `Đã thêm ${name} kèm ảnh`) + customImageAppliesLaterNote());
+      return;
+    }
+
     const newNames = val.split(',').map(s => s.trim()).filter(Boolean);
     let addedCount = 0;
 
@@ -3524,6 +3693,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const headers = grid[0];
         let newThemesCount = 0;
         let totalNamesCount = 0;
+        let imageCount = 0;
+        let badImageCount = 0;
 
         for (let col = 0; col < headers.length; col++) {
           let rawHeader = (headers[col] || '').trim();
@@ -3531,9 +3702,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
           const columnNames = [];
           for (let row = 1; row < grid.length; row++) {
-            const cell = (grid[row][col] || '').trim();
+            // Ô có thể ghi "Tên | link ảnh" để gắn ảnh cho nhân vật
+            const { name: cell, url, hasLink } = parseNameWithImage(grid[row][col] || '');
             if (cell.length > 0 && !columnNames.some(c => c.toLowerCase() === cell.toLowerCase())) {
               columnNames.push(cell);
+            }
+            if (cell && url) {
+              customImages[normalizeCharKey(cell)] = url;
+              imageCount++;
+            } else if (cell && hasLink) {
+              badImageCount++;
             }
           }
 
@@ -3563,7 +3741,10 @@ document.addEventListener('DOMContentLoaded', () => {
         rebuildCharacterPool();
         renderModalPresetButtons();
         inputSheetUrl.value = '';
-        showToast(`Nhập thành công ${newThemesCount} chủ đề (${totalNamesCount} nhân vật)!`);
+        const imageNote = imageCount || badImageCount
+          ? `, gắn ${imageCount} ảnh${badImageCount ? `, bỏ qua ${badImageCount} link ảnh không hợp lệ` : ''}`
+          : '';
+        showToast(`Nhập thành công ${newThemesCount} chủ đề (${totalNamesCount} nhân vật${imageNote})!`);
       } catch (err) {
         showToast('Lỗi: Hãy đảm bảo Google Sheet đã bật xem công khai!');
       }
@@ -3695,6 +3876,7 @@ document.addEventListener('DOMContentLoaded', () => {
       serverState.finishCounter = 0;
       serverState.players.forEach((p, idx) => {
         p.character = shuffled[idx % shuffled.length];
+        p.img = customImageFor(p.character); // chốt lúc chia: sửa ảnh giữa ván thì áp dụng từ ván sau
         p.hasGuessedCorrectly = false;
         p.questionsAskedCount = 0;
         p.finishRank = null;
@@ -3725,6 +3907,7 @@ document.addEventListener('DOMContentLoaded', () => {
     serverState.finishCounter = 0;
     serverState.players.forEach(p => {
       p.character = null;
+      p.img = null;
       p.hasGuessedCorrectly = false;
       p.questionsAskedCount = 0;
       p.finishRank = null;
