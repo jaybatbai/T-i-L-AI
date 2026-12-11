@@ -15,4 +15,4 @@
 // - Sửa Sheet xong, người chơi mở lại trang là thấy ảnh mới.
 // File mẫu chứa tất cả nhân vật: node scripts/export-image-sheet.js --out kho-anh.csv
 // Để trống ('') thì game chỉ dùng ảnh có sẵn.
-window.SHARED_IMAGE_SHEET_URL = '';
+window.SHARED_IMAGE_SHEET_URL = 'https://docs.google.com/spreadsheets/d/13x1ivrrDJ6cxcPYGce_nUH95xG5Vn9kLoIRMe8fzAfI/edit';
