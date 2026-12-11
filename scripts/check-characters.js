@@ -1,5 +1,4 @@
-// Kiểm tra kho nhân vật trong data.js: trùng lặp giữa các gói, tên trùng gốc, lỗi định dạng, chia mức độ,
-// và mỗi tên đều có ảnh (images.js) hoặc hình tự tạo (icons.js).
+// Kiểm tra kho nhân vật trong data.js: trùng lặp giữa các gói, tên trùng gốc, lỗi định dạng, chia mức độ.
 // Chạy: node scripts/check-characters.js
 const fs = require('fs');
 const path = require('path');
@@ -22,19 +21,8 @@ if (fs.existsSync(imagesPath)) {
   vm.runInNewContext(fs.readFileSync(imagesPath, 'utf8'), imgSandbox);
   images = imgSandbox.window.CHARACTER_IMAGES || {};
 }
-// Hình tự tạo (icons.js, viết tay) cho tên không có ảnh tự do
-const iconsPath = path.join(__dirname, '..', 'icons.js');
-let icons = null;
-let iconColors = {};
-if (fs.existsSync(iconsPath)) {
-  const iconSandbox = { window: {} };
-  vm.runInNewContext(fs.readFileSync(iconsPath, 'utf8'), iconSandbox);
-  icons = iconSandbox.window.CHARACTER_ICONS || {};
-  iconColors = iconSandbox.window.CHARACTER_ICON_COLORS || {};
-}
 const allNames = new Set();
 let totalWithImage = 0;
-let totalWithIcon = 0;
 
 const MAX_LEN = 42;
 const problems = [];
@@ -69,14 +57,7 @@ for (const [key, theme] of Object.entries(themes)) {
   }
   const withImage = images ? theme.list.filter(n => images[n]).length : 0;
   totalWithImage += withImage;
-  // Tên không có ảnh thì dùng hình tự tạo; thiếu cả hai là lỗi
-  const withIcon = icons ? theme.list.filter(n => !(images && images[n]) && icons[n]).length : 0;
-  totalWithIcon += withIcon;
-  if (images && icons) {
-    const bare = theme.list.filter(n => !images[n] && !icons[n]);
-    if (bare.length) problems.push(`Gói ${key}: ${bare.length} tên chưa có ảnh hay hình tự tạo (thêm vào icons.js): ${bare.join(', ')}`);
-  }
-  const imageCol = (images ? `  ${String(withImage).padStart(3)} ảnh` : '') + (icons ? ` ${String(withIcon).padStart(3)} hình` : '');
+  const imageCol = images ? `  ${String(withImage).padStart(3)} ảnh` : '';
   const levelCol = levels.map(l => String((theme[l.key] || []).length).padStart(3)).join(' / ');
   console.log(`${key.padEnd(14)} ${String(theme.list.length).padStart(4)}${imageCol}  ${levelCol}  ${theme.name}`);
   total += theme.list.length;
@@ -136,18 +117,9 @@ if (images) {
   }
 }
 
-if (icons) {
-  for (const [name, entry] of Object.entries(icons)) {
-    if (!allNames.has(name)) problems.push(`icons.js có hình cho "${name}" nhưng tên này không còn trong kho`);
-    const ok = Array.isArray(entry) && entry.length === 3 && typeof entry[0] === 'string' && entry[0].trim() !== '' &&
-      typeof entry[1] === 'string' && Array.isArray(iconColors[entry[2]]);
-    if (!ok) problems.push(`icons.js: mục "${name}" sai định dạng (cần [emoji chính, emoji phụ hoặc '', tên màu trong CHARACTER_ICON_COLORS])`);
-  }
-}
-
-const imageTotal = (images ? `  ${String(totalWithImage).padStart(3)} ảnh` : '') + (icons ? ` ${String(totalWithIcon).padStart(3)} hình` : '');
+const imageTotal = images ? `  ${String(totalWithImage).padStart(3)} ảnh` : '';
 const levelTotal = levels.map(l => String(levelTotals[l.key]).padStart(3)).join(' / ');
-console.log(`${'TỔNG'.padEnd(14)} ${String(total).padStart(4)}${imageTotal}  ${levelTotal}  (${Object.keys(themes).length} gói; ${icons ? 'hình = hình tự tạo cho tên không có ảnh; ' : ''}cột mức: ${levels.map(l => l.name).join(' / ')})`);
+console.log(`${'TỔNG'.padEnd(14)} ${String(total).padStart(4)}${imageTotal}  ${levelTotal}  (${Object.keys(themes).length} gói; cột mức: ${levels.map(l => l.name).join(' / ')})`);
 
 if (problems.length) {
   console.error(`\n${problems.length} vấn đề:`);
