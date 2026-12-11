@@ -577,8 +577,7 @@ function getThemeKeyByCharacter(characterName) {
 // ==========================================
 // ẢNH NHÂN VẬT
 // images.js (tự sinh bởi scripts/build-images.js) chứa ảnh có giấy phép tự do trên
-// Wikimedia Commons, kèm tác giả và giấy phép. Nhân vật không có ảnh tự do thì hiện hình tự tạo
-// trong icons.js (emoji trên nền màu riêng), nếu không có cả hình đó thì hiện biểu tượng của gói.
+// Wikimedia Commons, kèm tác giả và giấy phép. Nhân vật không có ảnh tự do thì hiện chữ cái đầu của tên.
 // Chủ phòng có thể tự gắn link ảnh cho nhân vật (Kho nhân vật): ảnh đó đi kèm nhân vật
 // theo đúng đường của nhân vật (mã hoá riêng từng người), và được ưu tiên hơn ảnh Commons.
 // Chỉ hiện ảnh cho nhân vật mà người xem được phép thấy: '???' là nhân vật của chính mình.
@@ -588,7 +587,6 @@ const IMAGE_THUMB_BASE = 'https://thumb.wikimedia.org/wikipedia/';
 const CUSTOM_IMAGE_MAX_LENGTH = 300; // link dài làm tin nhắn ntfy (tối đa ~4 KB) vượt giới hạn
 const failedImageUrls = new Set();
 let characterImageIndex = null;
-let characterEmojiIndex = null;
 let shownImageEntries = [];
 
 function normalizeCharKey(name) {
@@ -669,43 +667,15 @@ function getCharacterImage(name, customUrl) {
   };
 }
 
-// Hình tự tạo (icons.js): [emoji chính, emoji phụ hoặc '', tên màu nền trong CHARACTER_ICON_COLORS]
-let characterIconIndex = null;
-function getCharacterIcon(name) {
-  if (!characterIconIndex) {
-    characterIconIndex = new Map();
-    const table = window.CHARACTER_ICONS || {};
-    const colors = window.CHARACTER_ICON_COLORS || {};
-    Object.keys(table).forEach(key => {
-      const entry = table[key];
-      if (Array.isArray(entry) && typeof entry[0] === 'string' && entry[0] && typeof entry[1] === 'string' &&
-          Array.isArray(colors[entry[2]])) {
-        characterIconIndex.set(normalizeCharKey(key), { main: entry[0], accent: entry[1], colors: colors[entry[2]] });
-      }
-    });
-  }
-  return characterIconIndex.get(normalizeCharKey(name)) || null;
-}
-
-// Ô hình tự tạo: nền chuyển màu, emoji chính ở giữa, emoji phụ ở góc (chỉ khi ô đủ lớn)
-function characterIconTileHtml(icon, small) {
-  const shadow = 'filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))';
-  const accent = icon.accent && !small
-    ? `<span class="absolute leading-none" style="right:7%;bottom:6%;font-size:.5em;${shadow}">${escapeHtml(icon.accent)}</span>`
-    : '';
-  return `<span class="absolute inset-0" style="background:linear-gradient(135deg,${icon.colors[0]},${icon.colors[1]})"></span>` +
-    `<span class="relative leading-none" style="font-size:1.15em;${shadow}">${escapeHtml(icon.main)}</span>${accent}`;
-}
-
-function getCharacterEmoji(name) {
-  if (!characterEmojiIndex) {
-    characterEmojiIndex = new Map();
-    Object.values(window.PRESET_THEMES || {}).forEach(theme => {
-      const emoji = String(theme.name || '').split(' ')[0];
-      (theme.list || []).forEach(n => characterEmojiIndex.set(normalizeCharKey(n), emoji));
-    });
-  }
-  return characterEmojiIndex.get(normalizeCharKey(name)) || '🎭';
+// Chữ cái đầu của tên (bỏ phần ngữ cảnh trong ngoặc): hiện thay ảnh khi nhân vật không có ảnh.
+// "Thúy Kiều" -> "TK", "Cheems" -> "C", "Chị Dậu (Tắt Đèn)" -> "CD"
+function characterInitials(name) {
+  const words = String(name).normalize('NFC').replace(/\([^)]*\)/g, ' ').split(/[\s\-–—]+/)
+    .map(w => w.replace(/^[^\p{L}\p{N}]+/u, '')).filter(Boolean);
+  if (!words.length) return '?';
+  const first = Array.from(words[0])[0];
+  const last = words.length > 1 ? Array.from(words[words.length - 1])[0] : '';
+  return (first + last).toLocaleUpperCase('vi');
 }
 
 // '???' = nhân vật của chính mình (ẩn), '...' = chưa nhận được, 'Khán giả' = người xem
@@ -718,17 +688,13 @@ window.handleCharacterImageError = function(img) {
   img.remove();
 };
 
-// Ô ảnh vuông: ảnh nếu có, nếu không thì biểu tượng. sizeClass quyết định cỡ ô.
+// Ô ảnh vuông: ảnh nếu có, nếu không thì chữ cái đầu của tên. sizeClass quyết định cỡ ô.
 // shown: Map tên -> ảnh đang hiện (cho bảng "Nguồn ảnh"). customUrl: ảnh chủ phòng tự gắn.
 function characterAvatarHtml(value, sizeClass, shown, customUrl) {
   let fallback;
   if (value === '???') fallback = '<span class="font-black font-mono text-amber-400">?</span>';
   else if (!isRevealedCharacter(value)) fallback = '<span>⏳</span>';
-  else {
-    const icon = getCharacterIcon(value);
-    const width = Number((/(?:^|\s)w-(\d+)/.exec(sizeClass) || [])[1] || 0);
-    fallback = icon ? characterIconTileHtml(icon, width < 12) : `<span>${escapeHtml(getCharacterEmoji(value))}</span>`;
-  }
+  else fallback = `<span class="font-black text-slate-300 leading-none" style="font-size:.8em">${escapeHtml(characterInitials(value))}</span>`;
 
   const img = getCharacterImage(value, customUrl);
   if (img && shown) shown.set(value, img);

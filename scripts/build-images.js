@@ -7,7 +7,7 @@
 // - Chỉ lấy ảnh tự do (PageImages, pilicense=free) để được phép dùng lại khi ghi công.
 //   Bài về nhân vật có bản quyền (anime, hoạt hình, game, siêu anh hùng...) gần như không có
 //   ảnh tự do: ảnh cho các nhân vật này là ảnh cosplay / tượng / mô hình chọn tay trong OVERRIDES.
-//   Tên vẫn không có ảnh thì game hiện hình tự tạo trong icons.js (emoji trên nền màu).
+//   Tên vẫn không có ảnh thì game hiện chữ cái đầu của tên.
 // - Wikimedia chỉ cho client không định danh khoảng 10 yêu cầu/phút, nên script giãn cách
 //   các yêu cầu (WIKI_GAP_MS, mặc định 7 giây). Nên đặt
 //     WIKI_USER_AGENT="TenCongCu/1.0 (email hoặc trang liên hệ của bạn)"
