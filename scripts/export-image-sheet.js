@@ -30,7 +30,9 @@ for (const theme of Object.values(themes)) {
   for (const [levelName, names] of groups) {
     for (const name of names) {
       const row = rows.length + 1; // số dòng trong Sheet (dòng 1 là tiêu đề)
-      rows.push([name, imageUrl(images[name]), `=IF(B${row}="","",IMAGE(B${row}))`, theme.shortName || theme.name, levelName]);
+      // IMAGE chỉ có ở Google Sheets (và Microsoft 365): Excel cũ không báo lỗi #NAME? mà hiện lời nhắc
+      const preview = `=IFERROR(IF(B${row}="","",IMAGE(B${row})),"Xem trên Google Sheets")`;
+      rows.push([name, imageUrl(images[name]), preview, theme.shortName || theme.name, levelName]);
     }
   }
 }
