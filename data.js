@@ -14,6 +14,7 @@
 // Khi sửa danh sách, kiểm tra trùng lặp bằng: node scripts/check-characters.js
 // Ảnh nhân vật nằm trong images.js (tự sinh). Sau khi thêm hoặc đổi tên nhân vật, chạy lại:
 //   node scripts/build-images.js
+// Tên không có ảnh tự do thì thêm hình tự tạo (emoji trên nền màu) vào icons.js.
 const PRESET_THEMES = {
   SHOWBIZ: {
     id: 'SHOWBIZ',

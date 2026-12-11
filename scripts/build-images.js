@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Tìm ảnh có giấy phép tự do (Wikimedia Commons) cho các nhân vật trong data.js
-// rồi ghi ra images.js: window.CHARACTER_IMAGES = { "Tên": [ảnh thu nhỏ, tác giả, giấy phép] }.
+// rồi ghi ra images.js: window.CHARACTER_IMAGES = { "Tên": [ảnh thu nhỏ, tác giả, giấy phép, (tâm ảnh)] }.
 //
 // Chạy:   node scripts/build-images.js [--report bao-cao.tsv]
 //
 // - Chỉ lấy ảnh tự do (PageImages, pilicense=free) để được phép dùng lại khi ghi công.
-//   Nhân vật có bản quyền (anime, hoạt hình, game, siêu anh hùng...) gần như không có ảnh
-//   tự do nên sẽ không có ảnh: đó là chủ ý, không phải lỗi.
+//   Bài về nhân vật có bản quyền (anime, hoạt hình, game, siêu anh hùng...) gần như không có
+//   ảnh tự do: ảnh cho các nhân vật này là ảnh cosplay / tượng / mô hình chọn tay trong OVERRIDES.
+//   Tên vẫn không có ảnh thì game hiện hình tự tạo trong icons.js (emoji trên nền màu).
 // - Wikimedia chỉ cho client không định danh khoảng 10 yêu cầu/phút, nên script giãn cách
 //   các yêu cầu (WIKI_GAP_MS, mặc định 7 giây). Nên đặt
 //     WIKI_USER_AGENT="TenCongCu/1.0 (email hoặc trang liên hệ của bạn)"
@@ -35,6 +36,8 @@ const BATCH = 50;
 //   { vi: [...], en: [...] }  → thử các tiêu đề này (theo thứ tự) thay cho tiêu đề tự đoán;
 //                               bỏ một khoá thì wiki đó dùng tiêu đề tự đoán, [] thì bỏ qua wiki đó
 //   { file: 'Ten_tap_tin.jpg' } → dùng thẳng tập tin này trên Commons
+//   pos: 'X% Y%'              → tâm khung khi cắt ảnh thành ô vuông (mặc định 50% 25%),
+//                               dùng khi nhân vật lệch hẳn sang một bên ảnh
 //   trust: true               → đã xem tay: bỏ qua kiểm tra mô tả theo gói
 // ------------------------------------------------------------------
 const OVERRIDES = {
@@ -55,7 +58,6 @@ const OVERRIDES = {
   'Hồng Nhung': { vi: ['Hồng Nhung (ca sĩ)', 'Hồng Nhung'], en: [] },
   'Mỹ Linh': { vi: ['Mỹ Linh (ca sĩ)', 'Mỹ Linh'], en: [] },
   'Phương Thanh': { vi: ['Phương Thanh (ca sĩ)', 'Phương Thanh'], en: [] },
-  'Lệ Quyên': { vi: ['Lệ Quyên (ca sĩ)', 'Lệ Quyên'], en: [] },
   'Ngọc Sơn': { vi: ['Ngọc Sơn (ca sĩ)', 'Ngọc Sơn'], en: [] },
   'Tùng Dương': { vi: ['Tùng Dương (ca sĩ)', 'Tùng Dương'], en: [] },
   'Như Quỳnh': { file: 'Như Quỳnh.png' }, // bài viết không có ảnh, ảnh lấy từ Wikidata
@@ -180,13 +182,8 @@ const OVERRIDES = {
   'Moo Deng (Hà Mã Lùn)': { vi: ['Moo Deng'], en: ['Moo Deng'] },
   'Pedro (Gấu Mèo Xoay)': { vi: [], en: ['Pedro (meme)'] },
   'Mèo Lắc Đầu (Cat Vibing)': null,
-  'Trollface': null, // ảnh trong bài không phải Trollface
-  'Big Floppa': null, // dẫn tới bài chung về mèo trên mạng
   'Mèo Chuối (Banana Cat)': null,
   'Ếch Kermit': { vi: ['Ếch Kermit'], en: ['Kermit the Frog'] },
-  'Tung Tung Tung Sahur': null,
-  'Tralalero Tralala': null,
-  'Ballerina Cappuccina': null,
 
   // Thể thao
   'Quang Hải': { vi: ['Nguyễn Quang Hải (sinh 1997)', 'Nguyễn Quang Hải (cầu thủ bóng đá, sinh 1997)'], en: ['Nguyễn Quang Hải (footballer, born 1997)'] },
@@ -342,17 +339,8 @@ const OVERRIDES = {
   'Chuồn Chuồn': { file: 'Ruddy darter dragonfly (Sympetrum sanguineum) adult male head.jpg' },
 
   // Ảnh tự tìm bị sai (bài trùng tên: rượu gin, ngôi sao, hòn đảo...) hoặc không phải hình nhân vật
-  'Gin (Conan)': null,
-  'Orochimaru (Naruto)': null,
-  'Armin (Đại Chiến Titan)': null,
-  'Loki': null,
   'Quái Vật (Người Đẹp Và Quái Vật)': null,
   'Công Chúa Jasmine (Aladdin)': null,
-  'Thần Đèn Genie (Aladdin)': null,
-  'Maui (Moana)': null,
-  'Timon (Vua Sư Tử)': null,
-  'Jessie (Toy Story)': null,
-  'Neo (Ma Trận)': null,
   'Giáo Sư (Phi Vụ Triệu Đô)': null,
   'Đông Phương Bất Bại': null,
   'Thủy Tinh': null,
@@ -366,9 +354,7 @@ const OVERRIDES = {
   'Tràng (Vợ Nhặt)': null,
   // Ảnh đúng bài nhưng ở ô nhỏ không nhận ra nhân vật
   'Thúy Kiều': null, // ảnh chụp căn phòng treo tranh
-  'Tinker Bell': null, // chi tiết tượng đồng
   'Ngưu Ma Vương': null, // tranh trần nhà nhiều nhân vật nhỏ
-  'Trần Nhân Tông': null, // tranh cuộn nhạt màu, nhân vật rất nhỏ
   'Bạch Tuyết': { vi: ['Bạch Tuyết (truyện cổ tích)', 'Nàng Bạch Tuyết và bảy chú lùn'], en: ['Snow White'] },
   'Mr. Bean': { vi: ['Mr. Bean'], en: [], trust: true }, // ảnh Rowan Atkinson, người đóng Mr. Bean
 
@@ -426,6 +412,21 @@ const OVERRIDES = {
   'Kratos (God of War)': { file: 'DragonCon 2012 - Kratos.jpg' },
   'Chun-Li (Street Fighter)': { file: 'Chun-Li, Riminicomix 2021 (51406100456).jpg' },
   'Chim Đỏ (Angry Birds)': { file: 'Comic Con Brussels 2016 - Angry Birds (26675226465).jpg' },
+  'Sonic': { file: 'SONIC Alton Towers.jpg' },
+  'Pac-Man': { file: 'Pac-Man gameplay.png' },
+  'Công Chúa Peach': { file: 'Megacon 2018 Friday Cosplay-0076.jpg' },
+  'Donkey Kong': { file: 'Anime Expo 2011 - Donkey Kong (5893313508).jpg' },
+  'Kẻ Mạo Danh (Among Us)': { file: 'Among Us cosplay at Insomnia Gaming Festival i70 - April 2023.jpg' },
+  'Yasuo (LMHT)': { file: 'FF24 DSC7887 10.jpg' },
+  'Teemo (LMHT)': { file: 'Toronto 2015 - Teemo (16723892787).jpg' },
+  'Yoshi': { file: 'Yoshi & Pokemon Cosplayers @ PersaCon \'11.jpg' },
+  'Kirby': { file: 'Otakuthon 2014- Kirby (14850645608).jpg' },
+  'Ryu (Street Fighter)': { file: 'Ryu cosplayer at FanimeCon 2010-05-29.JPG' },
+  'Paimon (Genshin Impact)': { file: 'Paimon Sculpture outside the Mihoyo office building.jpg' },
+  'Ahri (LMHT)': { file: 'Star Guardian Ahri Cosplay.jpg' },
+  'Jinx (LMHT)': { file: 'Jinx Cosplay - 54468947607.jpg' },
+  'Zed (LMHT)': { file: 'League of Legends Cosplay at Dreamhack - 27413044820.jpg' },
+  'Garen (LMHT)': { file: 'New York Comic Con 2015 - Garen (22106182355).jpg' },
   // Hoạt hình
   'Minnie Mouse': { file: 'Minnie Mouse (Steamboat Willie).png' },
   'Bambi': { file: 'Bambi 1942 trailer- 00 min 29 s.png' },
@@ -437,6 +438,44 @@ const OVERRIDES = {
   'Scooby-Doo': { file: 'Skooby-Doo.jpg' },
   'Báo Hồng (Pink Panther)': { file: 'The Pink Panther in The Pink Panther trailer (1963) 03.png' },
   'Bart Simpson': { file: 'Bart Simpson statue.jpg' },
+  'Nemo (Đi Tìm Nemo)': { file: 'NemoAdvertisingIdahoAquarium.JPG' },
+  'Po (Kung Fu Panda)': { file: 'Jack Black Kung Fu Panda (5828471042).jpg' },
+  'Tom (Tom & Jerry)': { file: 'Tom and Jerry art in MultiVersus.png' },
+  'SpongeBob': { file: 'SpongeBob SquarePants character.png' },
+  'Goofy': { file: 'Goofy.jpg' },
+  'Thần Đèn Genie (Aladdin)': { file: 'Aladdin Genie.jpg' },
+  'Olaf (Nữ Hoàng Băng Giá)': { file: 'Lord Scott statue as Olaf 12.19 (2).jpg' },
+  'Moana': { file: 'Moana Disney Parks.jpg' },
+  'Maui (Moana)': { file: 'FXC17 Disney Maui.jpg' },
+  'Thuyền Trưởng Hook (Peter Pan)': { file: 'Ernest Torrence as Captain Hook in the film Peter Pan (1924).jpg' },
+  'Tinker Bell': { file: 'Japan Expo 2024 - Cosplay of Tinker Bell.jpg' },
+  'Dumbo': { file: 'Dumbo 1941 - Dumbo.png' },
+  'Stitch (Lilo & Stitch)': { file: '\'Bashful\'? Stitch at Christmas.jpg' },
+  'Baymax (Big Hero 6)': { file: 'Big Hero 6 Baymax Mascot at FF26 20150829a.jpg' },
+  'Timon (Vua Sư Tử)': { file: 'Sergines-FR-89-carnaval 2020-c07.jpg' },
+  'Judy Hopps (Zootopia)': { file: 'Cosplay of Judy Hopps and Nick Wilde from Zootopia at Anime Expo 2016 (28596477212).jpg' },
+  'Woody (Toy Story)': { file: 'Cosplay of Woody with Lenny, Fanime 2015 (18147694431).jpg' },
+  'Dory (Đi Tìm Nemo)': { file: 'The Finding Nemo Fish In An Aquarium (221608929).jpeg' },
+  'Mike Wazowski (Công Ty Quái Vật)': { file: 'Minskip scarecrows 2 September 2023 (15).jpg' },
+  'Sulley (Công Ty Quái Vật)': { file: 'Sulley, Jerome Ranft.jpg' },
+  'Wall-E (Robot Biết Yêu)': { file: '205 MNACTEC (Terrassa), exposició temporal Robots, WALL·E, de Disney Pixar (2008).jpg' },
+  'Mr. Incredible (Gia Đình Siêu Nhân)': { file: 'Incredibles - Disney Stars and Motor Cars Parade.jpg' },
+  'Lừa Donkey (Shrek)': { file: 'Perry-miniature-donkey-in-Palo-Alto-CA-2016.jpg' },
+  'Răng Sún (Bí Kíp Luyện Rồng)': { file: 'MCM 2013 - Toothless (8978322521).jpg' },
+  'Sid (Kỷ Băng Hà)': { file: 'Movie Park Germany - Sid from Ice Age.jpg' },
+  'Sóc Scrat (Kỷ Băng Hà)': { file: 'Scrat (Petrkov) 01.jpg' },
+  'Plankton (SpongeBob)': { file: 'Sheldon J. Plankton in Warsaw.jpg' },
+  'Snoopy': { file: 'Snoopy World House 2010.jpg', pos: '15% 50%' },
+  'Masha (Masha Và Bạn Gấu)': { file: 'Masha and the Bear 2019 stamp of Russia 1.jpg' },
+  'Chú Cừu Shaun': { file: 'Wiesbaden Stadtfest 2013 Shaun das Schaf.JPG' },
+  'Mirabel (Encanto)': { file: 'Destination Tokyo 2022 (52510356878).jpg' },
+  'Jessie (Toy Story)': { file: 'Jessie at Shanghai Toy Story Land (cropped).jpg' },
+  'Remy (Chú Chuột Đầu Bếp)': { file: 'Remy with Spoon, Greg Dykstra.jpg' },
+  'Ông Carl (Vút Bay)': { file: 'Carl Fredricksen cosplayer (22969116004).jpg' },
+  'Merida (Công Chúa Tóc Xù)': { file: 'Mérida (Brave).jpg' },
+  'Hiccup (Bí Kíp Luyện Rồng)': { file: 'Pyrkon 2019 Cosplay Czkawka Hiccup.jpg' },
+  'Pororo': { file: 'K Travel Bus 09 (25414256793).jpg', pos: '0% 50%' },
+  'Joy - Vui Vẻ (Những Mảnh Ghép Cảm Xúc)': { file: 'DisneylandSept-20 (30268791847).jpg' },
   // Anime
   'Son Goku': { file: 'CPBR2015 - 02 (cropped).jpg' },
   'Bulma (Dragon Ball)': { file: 'Phoenix Comicon 2012 - Bulma cosplay.jpg' },
@@ -454,6 +493,62 @@ const OVERRIDES = {
   'Levi Ackerman': { file: 'Livai Ackerman aanthonym.jpg' },
   'Ryuk (Death Note)': { file: 'Cosplay New York Comic Con 2023 - Cosplay of Ryuk.png' },
   'Frieren': { file: 'Frieren cosplay at SMASH Chibi (54944770127).jpg' },
+  'Doraemon': { file: 'Doraemon at National Museum of Singapore..jpg', pos: '0% 50%' },
+  'Nobita': { file: 'Moayyad Akkad, Nobita Nobi, Doraemon, Mohammad Al Arabi Tourgane and Khaldoun Qaddoura at the Red Sea International Film Festival 2025.jpg', pos: '0% 50%' },
+  'Conan': { file: 'Yokohama International Film Festival 2024 Edogawa Conan (53869295015).jpg' },
+  'Shin - Cậu Bé Bút Chì': { file: 'Shin-Chan en los circuitos.jpg' },
+  'Kaito Kid': { file: 'FF Taichung Kaito Kuroba coser 20131117.jpg' },
+  'Ai Haibara (Conan)': { file: 'Elu as Ai Haibara crouching, front view 20220813a.jpg' },
+  'Gin (Conan)': { file: 'Cosplayer of Gin at ICOS04 (20241019141954).jpg' },
+  'Gohan (Dragon Ball)': { file: 'Cosplay of Gohan at GalaxyCon Richmond 2020 (49666827547).jpg' },
+  'Quy Lão Kame (Dragon Ball)': { file: 'Made in Asia 2023 - Master Roshi cosplay 02.jpg' },
+  'Sasuke': { file: 'ANIME EXPO 2017 Cosplay of Sasuke Uchiha.jpg' },
+  'Kakashi': { file: 'Cosplay of Kakashi Hatake at Florida Supercon 2013 (9358554757).jpg' },
+  'Sakura (Naruto)': { file: 'Sakura Haruno Cosplay (Katsucon 2005).jpg' },
+  'Hinata (Naruto)': { file: 'Cosplayer of Hinata Hyuga at Kuantan CosWalk 20170319a.jpg' },
+  'Jiraiya (Naruto)': { file: 'Cosplayer of Jiraiya, Naruto at Anime Expo 20110703.jpg' },
+  'Gaara (Naruto)': { file: 'Gaara cosplayer at FanimeCon 2010-05-29.JPG' },
+  'Zoro': { file: 'Cosplay Roronoa Zoro - One Piece - 32677422840.jpg' },
+  'Sanji': { file: 'Sanji Vinsmoke ONE PIECE.jpg' },
+  'Usopp (One Piece)': { file: 'Usopp Cosplayer at MegaCon 2015.jpg' },
+  'Shanks Tóc Đỏ (One Piece)': { file: 'PF15 DSC7783 161.jpg' },
+  'Nezuko': { file: 'Cosplay of Nezuko Kamado from Demon Slayer Kimetsu no Yaiba at FanimeCon 2023 (53055828249).jpg' },
+  'Inosuke (Thanh Gươm Diệt Quỷ)': { file: 'Cosplay of Inosuke Hashibira at Made in Asia 2022 (52115543600).jpg' },
+  'Rengoku (Thanh Gươm Diệt Quỷ)': { file: 'Cosplay of Kyojuro Rengoku at Cosplay Battleground and Toys 2021.jpg' },
+  'Gojo Satoru': { file: 'Satoru Gojō cosplay.jpg' },
+  'Eren Yeager': { file: 'Cosplay of Eren Yeager.jpg' },
+  'Light Yagami (Death Note)': { file: 'Cosplayer of Light Yagami, Death Note at Animethon 20080808a.jpg' },
+  'Saitama': { file: 'Cosplay of Saitama from One Punch-Man at Brussels Comic Con 2019 (46384987105).jpg' },
+  'Anya (Spy x Family)': { file: 'Cosplay of Anya Forger at Cosmania I.jpg' },
+  'Inuyasha': { file: 'Cosplayer of Inuyasha at FF19 20120204.jpg' },
+  'Yugi (Yu-Gi-Oh!)': { file: 'Cosplayer of Yugi Mutou, Yu-Gi-Oh! 20161210c.jpg' },
+  'Sailor Moon (Thủy Thủ Mặt Trăng)': { file: 'Cosplay of Sailor Moon at Florida Supercon 2013 (9361287682).jpg' },
+  'Sakura (Thủ Lĩnh Thẻ Bài)': { file: 'Cosplay of Sakura Kinomoto from Cardcaptor Sakura (2446975933).jpg' },
+  'Totoro': { file: 'Cosplay of Totoro at Florida Supercon 2013 (9364603569).jpg' },
+  'Vô Diện (Vùng Đất Linh Hồn)': { file: 'Cosplay of Kaonashi at Sutera Cosplay Fest 2021.jpg' },
+  'Madara (Naruto)': { file: 'Madara Uchiwa.jpg' },
+  'Orochimaru (Naruto)': { file: 'Orochimaru (Akatsuki Version) (Naruto) (8104746591).jpg' },
+  'Brook (One Piece)': { file: 'Jpopcon 2010 - Brook Cosplayer.jpg' },
+  'Râu Trắng (One Piece)': { file: 'Cosplay of Whitebeard from One Piece at Made in Asia 2023 - 1.jpg' },
+  'Trafalgar Law (One Piece)': { file: 'Cosplayer of Trafalgar Law, One Piece in FF25 20150131.jpg' },
+  'Boa Hancock (One Piece)': { file: 'Cosplayer of Boa Hancock with heart hand gesture, One Piece at FF22 20130728.jpg' },
+  'Buggy (One Piece)': { file: 'Buggy Cosplay PCX Austin 2026.jpg' },
+  'Itadori Yuji (Chú Thuật Hồi Chiến)': { file: 'Yūji Itadori cosplay.jpg' },
+  'Sukuna (Chú Thuật Hồi Chiến)': { file: 'Cosplay of Ryomen Sukuna at Made in Asia 2022 (52167641228).jpg' },
+  'Mikasa (Đại Chiến Titan)': { file: 'Cosplay of Mikasa Ackerman from Attack on Titan at Fancy Frontier 24 (FF24 DSC7887 30.jpg' },
+  'Armin (Đại Chiến Titan)': { file: 'PF19 DSC9786 30.jpg' },
+  'Genos (One Punch Man)': { file: 'Genos Cosplayer at Anime Expo 2016.jpg' },
+  'Loid Forger (Spy x Family)': { file: 'Cosplay of Loid Forger at Anime-Con 2022 (cropped).jpg' },
+  'Yor Forger (Spy x Family)': { file: 'Cosplay of Yor Forger from Spy x Family at Japan Expo 2022, Day 1(52381494937).jpg' },
+  'Denji (Chainsaw Man)': { file: 'Cosplay of Denji from Chainsaw Man at Made In Asia 2023.jpg' },
+  'Power (Chainsaw Man)': { file: 'Cosplay of Power (Chainsaw Man).jpg' },
+  'Makima (Chainsaw Man)': { file: 'Cosplay of Makima from Chainsaw Man (52605345265).jpg' },
+  'Killua (Hunter x Hunter)': { file: 'Cosplay of Killua Zoldyck in 2008 Taipei International Book Exhibition.jpg' },
+  'Ichigo (Bleach)': { file: 'Cosplayer of Ichigo Kurosaki, Bleach at FFK8 20151129.jpg' },
+  'Natsu (Fairy Tail)': { file: 'Cosplayer of Natsu Dragneel, Fairy Tail at FF25 20150131.jpg' },
+  'Deku (Học Viện Anh Hùng)': { file: 'Japan Expo 2024 - Deku Cosplayer.jpg' },
+  'Edward Elric (Cang Giả Kim Thuật Sư)': { file: 'FBJVM 2010 - 10 30 - Cosplay 1.jpg' },
+  'Kirito (Sword Art Online)': { file: 'Kirito cosplayer at NTUSC 4F 20210201.jpg' },
   // Siêu anh hùng
   'Iron Man': { file: 'Iron Man transparent background.png' },
   'Hulk': { file: 'Denis Bourez - Madame Tussauds, London (8747024027).jpg' },
@@ -474,6 +569,22 @@ const OVERRIDES = {
   'Harley Quinn': { file: 'Harley Quinn MultiVersus.png' },
   'Lex Luthor': { file: 'Lex Luthor (13736288014).jpg' },
   'Captain America': { file: 'Captain America (Bangalore, 2025) 02.jpg' },
+  'Thor': { file: 'Cosplay of Thor (Marvel) at Made in Asia 2022 (52104540946).jpg' },
+  'Joker': { file: 'Cosplay of Joker at Florida Supercon 2013 (9359707039).jpg' },
+  'Ultraman': { file: 'Cosplay of Ultraman Suit Taro at Cos-Gen 2022.jpg' },
+  'Black Widow': { file: 'Cosplay of Black Widow at Brussels Comic Con 2019 (32358605207).jpg' },
+  'Black Panther': { file: 'Cosplay of Black Panther at Brussels Comic Con 2019 (40510878743).jpg' },
+  'Captain Marvel': { file: 'Cosplay of Captain Marvel at Brussels Comic Con 2019 (47300448171).jpg' },
+  'Gấu Mèo Rocket': { file: 'Wikinews B Rocket Raccoon IMG 1053.jpg' },
+  'Wolverine': { file: 'Cosplay World 2024 - Cosplay of Lego Wolverine.jpg' },
+  'Magneto': { file: 'Cosplay of Magneto at WonderCon 2012.jpg' },
+  'Loki': { file: 'Cosplay of Loki at the 2021 New York Comic Con (51573884794).jpg' },
+  'Venom': { file: 'Venom Cosplay 2.jpg' },
+  'The Flash': { file: 'Cosplay of the Flash at Cosplay Battleground and Toys 2021.jpg' },
+  'Aquaman': { file: 'Atlantean Armor Aquaman (9783779234).jpg' },
+  'Star-Lord': { file: 'Made in Asia 2018 - Star-Lord cosplay (28101541658).jpg' },
+  'Giáo Sư X': { file: 'SDCC13 - Professor X.jpg' },
+  'Green Lantern': { file: 'Green Lantern Deadpool Cosplay Fan Expo Canada 2012.jpg', pos: '10% 50%' },
   // Phim
   'Hermione Granger': { file: 'Hermione Granger Warner Bros Tour London.jpg' },
   'Chúa Tể Voldemort': { file: 'Lord Voldemort\'s Figure.jpg' },
@@ -485,8 +596,37 @@ const OVERRIDES = {
   'Optimus Prime (Transformers)': { file: 'Transformers - The Ride at Universal Studios Singapore, 20240206 1247 6415.jpg' },
   'Indiana Jones': { file: 'Bullwhip and IJ hat.jpg' },
   'Gã Hề Pennywise (It)': { file: 'Los Angeles Comic Con 2019 AKA Comikaze - Cosplay of Pennywise the Dancing Clown 2.jpg' },
+  'Bác Hagrid': { file: 'The Making of Harry Potter 29-05-2012 (Rubeus Hagrid).jpg' },
+  'Kẻ Hủy Diệt (Terminator)': { file: 'Terminator in Madame Tussaud London (33465711484).jpg' },
+  'Bumblebee (Transformers)': { file: 'Cosplay World 2024 - Cosplay of Bumblebee.jpg' },
+  'Người Chơi 456 (Trò Chơi Con Mực)': { file: 'Cosplay of Seong Gi-hun at Brussels Comic Con 2022 (51974945422).jpg' },
+  'Ác Quỷ Ma Sơ Valak': { file: 'Freira Valak.jpg' },
+  'Frodo (Chúa Tể Những Chiếc Nhẫn)': { file: 'WonderCon 2012 - Frodo from Lord of the Rings (7019140075).jpg' },
+  'Neo (Ma Trận)': { file: 'Neo and Agents Smith (cropped).jpg' },
+  'Walter White (Tập Làm Người Xấu)': { file: 'Walter White cosplayer (12165080846).jpg' },
   // Lịch sử Việt Nam
   'Lê Thánh Tông': { file: 'Lê Thánh Tông.jpg' },
+  'Trần Nhân Tông': { file: 'Trần Nhân Tông.jpg' },
+  'Hồ Quý Ly': { file: 'An49 dynastie Ho, Ho Quy Ly (15022224569).jpg' },
+  // Người nổi tiếng: ảnh tự do tìm thêm trên Commons
+  'Binz': { file: 'Binz Da Poet.png' },
+  'Lệ Quyên': { file: 'Lệ Quyên.jpg' },
+  'Xemesis': { file: 'Xemesis.png' },
+  // Meme: ảnh gốc tự do, ảnh cosplay hoặc ảnh tạo bằng máy (PD-algorithm) của meme nguyên bản
+  'Pepe The Frog': { file: 'Pyrkon 2022 - Pepe the Frog.jpg' },
+  'Trollface': { file: 'Trollface (cropped).jpg' },
+  'Nyan Cat': { file: 'SDCC 2012 - Nyan Cat (7626690530).jpg' },
+  'Tung Tung Tung Sahur': { file: 'Tung tung tung sahur (cropped).webp' },
+  'Tralalero Tralala': { file: 'Tralalero Tralala.webp' },
+  'Big Floppa': { file: 'Big Floppa and Justin 2 (cropped).jpg' },
+  'Ballerina Cappuccina': { file: 'Ballerina Cappuccina.png' },
+  // Kiếm hiệp & cổ trang: tượng sứ, ảnh biểu diễn kinh kịch
+  'Thiết Phiến Công Chúa': { file: '铁扇公主.jpg' },
+  'Bạch Nương Tử (Bạch Xà Truyện)': { file: 'Lady Bai IMG 5002.JPG' },
+  // Văn học Việt Nam: tượng gốm, bìa sách đã hết bản quyền, ảnh hậu trường phim phát hành theo CC
+  'Thị Nở': { file: 'Chi Pheo Thi No statue.jpg', pos: '100% 50%' },
+  'Xuân Tóc Đỏ': { file: 'Sodobanindau.jpg' },
+  'Hà Lan (Mắt Biếc)': { file: 'Mắt biếc – Behind the scenes (1).png', pos: '70% 50%' },
   // Động vật
   'Con Muỗi': { file: 'Mosquito 2007-2.jpg' },
   'Hươu Cao Cổ': { file: 'Kruger National Park (ZA), Giraffe -- 2024 -- 0431.jpg' },
@@ -720,6 +860,13 @@ function cleanAuthor(html) {
 
 const FREE_LICENSE = /^(cc|public domain|phạm vi công cộng|pd|attribution|copyrighted free use|no restrictions|fal|free art|ogl|open government|beerware|mit|bsd|apache|kogl|etalab)/i;
 
+// Tâm ảnh: "X% Y%" (số nguyên 0-100), để app.js đặt object-position khi cắt ô vuông
+function checkPos(name, pos) {
+  const m = /^(\d{1,3})% (\d{1,3})%$/.exec(pos);
+  if (!m || Number(m[1]) > 100 || Number(m[2]) > 100) throw new Error(`OVERRIDES['${name}'].pos phải có dạng "X% Y%" (0-100): ${pos}`);
+  return pos;
+}
+
 // Chọn bài Wikipedia (và ảnh tự do của bài) cho từng nhân vật
 async function resolveEntries() {
   const entries = [];
@@ -731,6 +878,7 @@ async function resolveEntries() {
       entries.push({
         pack, name,
         file: o && o.file ? o.file : null,
+        pos: o && o.pos ? checkPos(name, o.pos) : null,
         vi: o && o.vi ? o.vi : def.vi,
         en: o && o.en ? [...o.en] : def.en,
         enLocked: !!(o && o.en && o.en.length === 0),
@@ -818,6 +966,7 @@ async function main() {
     const host = info && IMAGE_HOSTS.find(h => info.url.startsWith(h));
     if (info && host && !info.nonFree && FREE_LICENSE.test(info.license)) {
       images[e.name] = [info.url.slice(host.length), info.author, info.license];
+      if (e.pos) images[e.name].push(e.pos);
       stats[e.pack].withImage++;
       row = [e.pack, e.name, 'CÓ ẢNH', e.wiki || 'commons', e.page ? e.page.title : '', e.page ? e.page.description : '',
         e.file || e.page.image, info.license, info.author, e.why || 'ghi đè tập tin'];
@@ -832,7 +981,8 @@ async function main() {
   const lines = Object.entries(images).map(([name, v]) => `  ${JSON.stringify(name)}: ${JSON.stringify(v)}`);
   const out = `// Ảnh nhân vật: ảnh có giấy phép tự do trên Wikimedia Commons, kèm tác giả và giấy phép để ghi công.
 // TỰ SINH bởi scripts/build-images.js. Đừng sửa tay: sửa OVERRIDES trong script rồi chạy lại.
-// Mỗi mục: [đường dẫn ảnh sau https://upload.wikimedia.org/wikipedia/ (ảnh thu nhỏ: thumb.wikimedia.org), tác giả, giấy phép]
+// Mỗi mục: [đường dẫn ảnh sau https://upload.wikimedia.org/wikipedia/ (ảnh thu nhỏ: thumb.wikimedia.org), tác giả, giấy phép,
+//            (tuỳ chọn) tâm ảnh "X% Y%" khi cắt thành ô vuông]
 window.CHARACTER_IMAGES = {
 ${lines.join(',\n')}
 };

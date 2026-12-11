@@ -1,4 +1,5 @@
-// Kiểm tra kho nhân vật trong data.js: trùng lặp giữa các gói, tên trùng gốc, lỗi định dạng, chia mức độ.
+// Kiểm tra kho nhân vật trong data.js: trùng lặp giữa các gói, tên trùng gốc, lỗi định dạng, chia mức độ,
+// và mỗi tên đều có ảnh (images.js) hoặc hình tự tạo (icons.js).
 // Chạy: node scripts/check-characters.js
 const fs = require('fs');
 const path = require('path');
@@ -21,8 +22,19 @@ if (fs.existsSync(imagesPath)) {
   vm.runInNewContext(fs.readFileSync(imagesPath, 'utf8'), imgSandbox);
   images = imgSandbox.window.CHARACTER_IMAGES || {};
 }
+// Hình tự tạo (icons.js, viết tay) cho tên không có ảnh tự do
+const iconsPath = path.join(__dirname, '..', 'icons.js');
+let icons = null;
+let iconColors = {};
+if (fs.existsSync(iconsPath)) {
+  const iconSandbox = { window: {} };
+  vm.runInNewContext(fs.readFileSync(iconsPath, 'utf8'), iconSandbox);
+  icons = iconSandbox.window.CHARACTER_ICONS || {};
+  iconColors = iconSandbox.window.CHARACTER_ICON_COLORS || {};
+}
 const allNames = new Set();
 let totalWithImage = 0;
+let totalWithIcon = 0;
 
 const MAX_LEN = 42;
 const problems = [];
@@ -57,7 +69,14 @@ for (const [key, theme] of Object.entries(themes)) {
   }
   const withImage = images ? theme.list.filter(n => images[n]).length : 0;
   totalWithImage += withImage;
-  const imageCol = images ? `  ${String(withImage).padStart(3)} ảnh` : '';
+  // Tên không có ảnh thì dùng hình tự tạo; thiếu cả hai là lỗi
+  const withIcon = icons ? theme.list.filter(n => !(images && images[n]) && icons[n]).length : 0;
+  totalWithIcon += withIcon;
+  if (images && icons) {
+    const bare = theme.list.filter(n => !images[n] && !icons[n]);
+    if (bare.length) problems.push(`Gói ${key}: ${bare.length} tên chưa có ảnh hay hình tự tạo (thêm vào icons.js): ${bare.join(', ')}`);
+  }
+  const imageCol = (images ? `  ${String(withImage).padStart(3)} ảnh` : '') + (icons ? ` ${String(withIcon).padStart(3)} hình` : '');
   const levelCol = levels.map(l => String((theme[l.key] || []).length).padStart(3)).join(' / ');
   console.log(`${key.padEnd(14)} ${String(theme.list.length).padStart(4)}${imageCol}  ${levelCol}  ${theme.name}`);
   total += theme.list.length;
@@ -108,15 +127,27 @@ if (images) {
     if (!allNames.has(name)) {
       problems.push(`images.js có ảnh cho "${name}" nhưng tên này không còn trong kho — chạy lại node scripts/build-images.js`);
     }
-    const ok = Array.isArray(entry) && entry.length === 3 && entry.every(v => typeof v === 'string' && v) &&
-      /^(commons|vi|en)\/[^\s"'<>\\]+$/.test(entry[0]);
+    // [đường dẫn, tác giả, giấy phép] hoặc thêm tâm ảnh "X% Y%" ở cuối
+    const ok = Array.isArray(entry) && (entry.length === 3 || entry.length === 4) &&
+      entry.every(v => typeof v === 'string' && v) &&
+      /^(commons|vi|en)\/[^\s"'<>\\]+$/.test(entry[0]) &&
+      (entry.length === 3 || /^(100|\d{1,2})% (100|\d{1,2})%$/.test(entry[3]));
     if (!ok) problems.push(`images.js: mục "${name}" sai định dạng`);
   }
 }
 
-const imageTotal = images ? `  ${String(totalWithImage).padStart(3)} ảnh` : '';
+if (icons) {
+  for (const [name, entry] of Object.entries(icons)) {
+    if (!allNames.has(name)) problems.push(`icons.js có hình cho "${name}" nhưng tên này không còn trong kho`);
+    const ok = Array.isArray(entry) && entry.length === 3 && typeof entry[0] === 'string' && entry[0].trim() !== '' &&
+      typeof entry[1] === 'string' && Array.isArray(iconColors[entry[2]]);
+    if (!ok) problems.push(`icons.js: mục "${name}" sai định dạng (cần [emoji chính, emoji phụ hoặc '', tên màu trong CHARACTER_ICON_COLORS])`);
+  }
+}
+
+const imageTotal = (images ? `  ${String(totalWithImage).padStart(3)} ảnh` : '') + (icons ? ` ${String(totalWithIcon).padStart(3)} hình` : '');
 const levelTotal = levels.map(l => String(levelTotals[l.key]).padStart(3)).join(' / ');
-console.log(`${'TỔNG'.padEnd(14)} ${String(total).padStart(4)}${imageTotal}  ${levelTotal}  (${Object.keys(themes).length} gói; cột mức: ${levels.map(l => l.name).join(' / ')})`);
+console.log(`${'TỔNG'.padEnd(14)} ${String(total).padStart(4)}${imageTotal}  ${levelTotal}  (${Object.keys(themes).length} gói; ${icons ? 'hình = hình tự tạo cho tên không có ảnh; ' : ''}cột mức: ${levels.map(l => l.name).join(' / ')})`);
 
 if (problems.length) {
   console.error(`\n${problems.length} vấn đề:`);
