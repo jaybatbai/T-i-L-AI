@@ -577,7 +577,8 @@ function getThemeKeyByCharacter(characterName) {
 // ==========================================
 // ẢNH NHÂN VẬT
 // images.js (tự sinh bởi scripts/build-images.js) chứa ảnh có giấy phép tự do trên
-// Wikimedia Commons, kèm tác giả và giấy phép. Nhân vật không có ảnh hiện biểu tượng của gói.
+// Wikimedia Commons, kèm tác giả và giấy phép. Nhân vật không có ảnh tự do thì hiện hình tự tạo
+// trong icons.js (emoji trên nền màu riêng), nếu không có cả hình đó thì hiện biểu tượng của gói.
 // Chủ phòng có thể tự gắn link ảnh cho nhân vật (Kho nhân vật): ảnh đó đi kèm nhân vật
 // theo đúng đường của nhân vật (mã hoá riêng từng người), và được ưu tiên hơn ảnh Commons.
 // Chỉ hiện ảnh cho nhân vật mà người xem được phép thấy: '???' là nhân vật của chính mình.
@@ -634,12 +635,16 @@ function imageFilePage(path) {
   return `https://${host}/wiki/File:${file}`;
 }
 
+// Tâm khung khi cắt ảnh thành ô vuông: mặc định lấy phần trên (mặt người), images.js có thể ghi riêng "X% Y%"
+const DEFAULT_IMAGE_POS = '50% 25%';
+const IMAGE_POS_RE = /^(100|\d{1,2})% (100|\d{1,2})%$/;
+
 // customUrl: link ảnh chủ phòng gắn cho nhân vật (nếu có), ưu tiên hơn ảnh Commons
 function getCharacterImage(name, customUrl) {
   if (!isRevealedCharacter(name)) return null;
   const custom = sanitizeImageUrl(customUrl);
   if (custom && !failedImageUrls.has(custom)) {
-    return { src: custom, custom: true, host: imageHostName(custom) };
+    return { src: custom, custom: true, host: imageHostName(custom), pos: DEFAULT_IMAGE_POS };
   }
   if (!characterImageIndex) {
     characterImageIndex = new Map();
@@ -659,8 +664,37 @@ function getCharacterImage(name, customUrl) {
     src,
     author: String(entry[1] || 'Không rõ'),
     license: String(entry[2] || ''),
-    page: imageFilePage(entry[0])
+    page: imageFilePage(entry[0]),
+    pos: typeof entry[3] === 'string' && IMAGE_POS_RE.test(entry[3]) ? entry[3] : DEFAULT_IMAGE_POS
   };
+}
+
+// Hình tự tạo (icons.js): [emoji chính, emoji phụ hoặc '', tên màu nền trong CHARACTER_ICON_COLORS]
+let characterIconIndex = null;
+function getCharacterIcon(name) {
+  if (!characterIconIndex) {
+    characterIconIndex = new Map();
+    const table = window.CHARACTER_ICONS || {};
+    const colors = window.CHARACTER_ICON_COLORS || {};
+    Object.keys(table).forEach(key => {
+      const entry = table[key];
+      if (Array.isArray(entry) && typeof entry[0] === 'string' && entry[0] && typeof entry[1] === 'string' &&
+          Array.isArray(colors[entry[2]])) {
+        characterIconIndex.set(normalizeCharKey(key), { main: entry[0], accent: entry[1], colors: colors[entry[2]] });
+      }
+    });
+  }
+  return characterIconIndex.get(normalizeCharKey(name)) || null;
+}
+
+// Ô hình tự tạo: nền chuyển màu, emoji chính ở giữa, emoji phụ ở góc (chỉ khi ô đủ lớn)
+function characterIconTileHtml(icon, small) {
+  const shadow = 'filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))';
+  const accent = icon.accent && !small
+    ? `<span class="absolute leading-none" style="right:7%;bottom:6%;font-size:.5em;${shadow}">${escapeHtml(icon.accent)}</span>`
+    : '';
+  return `<span class="absolute inset-0" style="background:linear-gradient(135deg,${icon.colors[0]},${icon.colors[1]})"></span>` +
+    `<span class="relative leading-none" style="font-size:1.15em;${shadow}">${escapeHtml(icon.main)}</span>${accent}`;
 }
 
 function getCharacterEmoji(name) {
@@ -690,12 +724,16 @@ function characterAvatarHtml(value, sizeClass, shown, customUrl) {
   let fallback;
   if (value === '???') fallback = '<span class="font-black font-mono text-amber-400">?</span>';
   else if (!isRevealedCharacter(value)) fallback = '<span>⏳</span>';
-  else fallback = `<span>${escapeHtml(getCharacterEmoji(value))}</span>`;
+  else {
+    const icon = getCharacterIcon(value);
+    const width = Number((/(?:^|\s)w-(\d+)/.exec(sizeClass) || [])[1] || 0);
+    fallback = icon ? characterIconTileHtml(icon, width < 12) : `<span>${escapeHtml(getCharacterEmoji(value))}</span>`;
+  }
 
   const img = getCharacterImage(value, customUrl);
   if (img && shown) shown.set(value, img);
   const credit = img && (img.custom ? `Ảnh do chủ phòng thêm · ${img.host}` : `Ảnh: ${img.author} · ${img.license} · Wikimedia Commons`);
-  const imgHtml = img ? `<img src="${escapeHtml(img.src)}" alt="" title="${escapeHtml(credit)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="absolute inset-0 w-full h-full object-cover" style="object-position:50% 25%" onerror="handleCharacterImageError(this)">` : '';
+  const imgHtml = img ? `<img src="${escapeHtml(img.src)}" alt="" title="${escapeHtml(credit)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="absolute inset-0 w-full h-full object-cover" style="object-position:${escapeHtml(img.pos)}" onerror="handleCharacterImageError(this)">` : '';
 
   return `<span class="relative ${sizeClass} rounded-xl overflow-hidden bg-slate-800/80 border border-slate-700/70 flex items-center justify-center flex-shrink-0 select-none" aria-hidden="true">${fallback}${imgHtml}</span>`;
 }
@@ -718,7 +756,7 @@ function openImageCredits() {
     if (img.custom) {
       return `
       <div class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/80 border border-slate-800">
-        <img src="${escapeHtml(img.src)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" style="object-position:50% 25%">
+        <img src="${escapeHtml(img.src)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" style="object-position:${escapeHtml(img.pos)}">
         <span class="overflow-hidden text-left">
           <b class="block text-xs text-slate-100 truncate">${escapeHtml(name)}</b>
           <span class="block text-[11px] text-slate-400 truncate">Ảnh do chủ phòng thêm · ${escapeHtml(img.host)}</span>
@@ -727,7 +765,7 @@ function openImageCredits() {
     }
     return `
       <a href="${escapeHtml(img.page)}" target="_blank" rel="noopener noreferrer" class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-indigo-500/60 transition">
-        <img src="${escapeHtml(img.src)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" style="object-position:50% 25%">
+        <img src="${escapeHtml(img.src)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" style="object-position:${escapeHtml(img.pos)}">
         <span class="overflow-hidden text-left">
           <b class="block text-xs text-slate-100 truncate">${escapeHtml(name)}</b>
           <span class="block text-[11px] text-slate-400 truncate">Ảnh: ${escapeHtml(img.author)} · ${escapeHtml(img.license)}</span>
