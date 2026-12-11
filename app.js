@@ -707,10 +707,12 @@ const SHARED_SHEET_TIMEOUT_MS = 15000;
 let sharedImages = new Map(); // tên đã chuẩn hoá -> link ảnh ('' = cố ý để trống)
 let sharedImageStatus = { state: 'off' }; // off | loading | ok | error
 
-// Link chia sẻ Google Sheet -> link tải tab đầu dưới dạng CSV (bỏ qua #gid để luôn đọc tab đầu)
+// Link chia sẻ Google Sheet -> link tải tab đầu dưới dạng CSV (bỏ qua #gid để luôn đọc tab đầu).
+// Dùng /export chứ không dùng /gviz: /gviz chỉ trả các dòng đang hiện, nên khi chủ game để bật
+// bộ lọc (filter) trong Sheet thì game mất hết các dòng bị ẩn. /export luôn trả đủ mọi dòng.
 function sharedSheetCsvUrl(link) {
   const m = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([\w-]{20,})(?:[/?#]|$)/.exec(String(link || '').trim());
-  return m ? `https://docs.google.com/spreadsheets/d/${m[1]}/gviz/tq?tqx=out:csv&headers=1` : null;
+  return m ? `https://docs.google.com/spreadsheets/d/${m[1]}/export?format=csv` : null;
 }
 
 // Tiêu đề cột không dấu, chữ thường: "Link ảnh" -> "link anh"
