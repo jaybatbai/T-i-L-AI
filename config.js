@@ -13,6 +13,7 @@
 // - Ô link để trống: nhân vật đó không có ảnh (hiện chữ cái đầu của tên).
 // - Tên không có trong Sheet, hoặc link không mở được: dùng ảnh có sẵn trong images.js.
 // - Sửa Sheet xong, người chơi mở lại trang là thấy ảnh mới.
+// - Bật bộ lọc (filter) hay sắp xếp trong Sheet thoải mái: game vẫn đọc đủ mọi dòng.
 // File mẫu chứa tất cả nhân vật: node scripts/export-image-sheet.js --out kho-anh.csv
 // Để trống ('') thì game chỉ dùng ảnh có sẵn.
-window.SHARED_IMAGE_SHEET_URL = '';
+window.SHARED_IMAGE_SHEET_URL = 'https://docs.google.com/spreadsheets/d/13x1ivrrDJ6cxcPYGce_nUH95xG5Vn9kLoIRMe8fzAfI/edit';
