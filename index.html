@@ -222,12 +222,13 @@
     <div id="host-settings" class="bg-slate-950/60 p-4 rounded-2xl border border-slate-800 space-y-3.5 hidden">
       
       <!-- Kho nhân vật -->
-      <div class="flex items-center justify-between">
-        <div>
+      <div class="flex items-center justify-between gap-3">
+        <div class="min-w-0">
           <span class="text-xs font-black uppercase tracking-wider text-slate-200 block">Kho nhân vật</span>
           <span class="text-[11px] text-slate-400">Đang có <b id="lobby-char-count" class="text-amber-400 font-extrabold">0</b> tên sẵn sàng</span>
+          <span id="shared-images-badge" class="hidden block text-[10px] text-slate-500 leading-snug mt-0.5"></span>
         </div>
-        <button id="btn-open-char-modal" class="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition active:scale-95 shadow-md shadow-amber-500/20">
+        <button id="btn-open-char-modal" class="flex-shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition active:scale-95 shadow-md shadow-amber-500/20">
           Đổi chủ đề
         </button>
       </div>
@@ -537,12 +538,13 @@
       <div class="flex items-center justify-between pb-2.5 border-b border-slate-800 mb-3">
         <div>
           <h3 class="text-xs sm:text-sm font-black text-indigo-400 uppercase tracking-wider">📷 Nguồn ảnh nhân vật</h3>
-          <p class="text-[10px] text-slate-400">Ảnh tự do trên Wikimedia Commons: bấm để xem tác giả, giấy phép và ảnh gốc.</p>
+          <p class="text-[10px] text-slate-400">Bấm vào ảnh Wikimedia Commons để xem tác giả, giấy phép và ảnh gốc.</p>
         </div>
         <button id="btn-close-image-credits" class="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-slate-200 transition text-xs">✕</button>
       </div>
       <div id="image-credits-list" class="flex-grow overflow-y-auto space-y-1.5 pr-1 custom-scrollbar"></div>
-      <p class="pt-2.5 mt-2.5 border-t border-slate-800 text-[10px] text-slate-500">Nhân vật chưa có ảnh tự do thì hiện chữ cái đầu của tên. Chủ phòng có thể tự gắn link ảnh cho bất kỳ nhân vật nào bằng nút 🖼 trong Kho nhân vật (Đổi chủ đề).</p>
+      <p class="pt-2.5 mt-2.5 border-t border-slate-800 text-[10px] text-slate-500">Nhân vật chưa có ảnh thì hiện chữ cái đầu của tên. Chủ phòng có thể tự gắn link ảnh cho bất kỳ nhân vật nào bằng nút 🖼 trong Kho nhân vật (Đổi chủ đề).</p>
+      <p id="shared-images-status" class="hidden pt-1.5 text-[10px] text-slate-500"></p>
     </div>
   </div>
 
@@ -631,6 +633,7 @@
   <!-- NHÚNG CÁC MODULE SCRIPT -->
   <script src="data.js"></script>
   <script src="images.js"></script>
+  <script src="config.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

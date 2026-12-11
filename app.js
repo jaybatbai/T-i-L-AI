@@ -576,15 +576,19 @@ function getThemeKeyByCharacter(characterName) {
 
 // ==========================================
 // ẢNH NHÂN VẬT
-// images.js (tự sinh bởi scripts/build-images.js) chứa ảnh có giấy phép tự do trên
-// Wikimedia Commons, kèm tác giả và giấy phép. Nhân vật không có ảnh tự do thì hiện chữ cái đầu của tên.
-// Chủ phòng có thể tự gắn link ảnh cho nhân vật (Kho nhân vật): ảnh đó đi kèm nhân vật
-// theo đúng đường của nhân vật (mã hoá riêng từng người), và được ưu tiên hơn ảnh Commons.
+// Ảnh của một nhân vật lấy theo thứ tự ưu tiên:
+// 1. Link ảnh chủ phòng tự gắn (Kho nhân vật): đi kèm nhân vật theo đúng đường của nhân vật
+//    (mã hoá riêng từng người), chỉ có trong phòng của chủ phòng đó.
+// 2. Kho ảnh chung: Google Sheet do chủ game quản lý (link đặt trong config.js), mọi máy đều đọc.
+// 3. images.js (tự sinh bởi scripts/build-images.js): ảnh có giấy phép tự do trên Wikimedia Commons,
+//    kèm tác giả và giấy phép.
+// Không có ảnh nào thì hiện chữ cái đầu của tên.
 // Chỉ hiện ảnh cho nhân vật mà người xem được phép thấy: '???' là nhân vật của chính mình.
 // ==========================================
 const IMAGE_ORIGINAL_BASE = 'https://upload.wikimedia.org/wikipedia/';
 const IMAGE_THUMB_BASE = 'https://thumb.wikimedia.org/wikipedia/';
 const CUSTOM_IMAGE_MAX_LENGTH = 300; // link dài làm tin nhắn ntfy (tối đa ~4 KB) vượt giới hạn
+const SHARED_IMAGE_MAX_LENGTH = 1000; // link trong kho ảnh chung không đi qua ntfy nên được dài hơn
 const failedImageUrls = new Set();
 let characterImageIndex = null;
 let shownImageEntries = [];
@@ -593,12 +597,21 @@ function normalizeCharKey(name) {
   return String(name || '').normalize('NFC').trim().toLowerCase();
 }
 
+// Link trang xem ảnh trên Google Drive -> link ảnh thu nhỏ hiện được trong thẻ <img>
+// (ảnh phải bật chia sẻ "Bất kỳ ai có đường liên kết")
+function driveImageLink(url) {
+  if (url.hostname !== 'drive.google.com') return null;
+  const m = /^\/file\/d\/([\w-]+)/.exec(url.pathname);
+  const id = m ? m[1] : (/^\/(open|uc)$/.test(url.pathname) ? url.searchParams.get('id') : null);
+  return id && /^[\w-]{10,}$/.test(id) ? `https://drive.google.com/thumbnail?id=${id}&sz=w600` : null;
+}
+
 // Link ảnh tự thêm: chỉ nhận https, không khoảng trắng hay ký tự lạ, không quá dài.
-// Dùng cả khi chủ phòng nhập lẫn khi người chơi nhận link từ chủ phòng.
-function sanitizeImageUrl(value) {
+// Dùng khi chủ phòng nhập, khi người chơi nhận link từ chủ phòng, và khi đọc kho ảnh chung.
+function sanitizeImageUrl(value, maxLength = CUSTOM_IMAGE_MAX_LENGTH) {
   if (typeof value !== 'string') return null;
   const text = value.trim();
-  if (!text || text.length > CUSTOM_IMAGE_MAX_LENGTH || /[\s"'<>\\`]/.test(text)) return null;
+  if (!text || text.length > maxLength || /[\s"'<>\\`]/.test(text)) return null;
   let url;
   try {
     url = new URL(text);
@@ -606,7 +619,8 @@ function sanitizeImageUrl(value) {
     return null;
   }
   if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) return null;
-  return url.href.length <= CUSTOM_IMAGE_MAX_LENGTH ? url.href : null;
+  const href = driveImageLink(url) || url.href;
+  return href.length <= maxLength ? href : null;
 }
 
 // "Tên | link ảnh" -> { name, url }; url = null nếu không có link hoặc link không hợp lệ
@@ -637,13 +651,29 @@ function imageFilePage(path) {
 const DEFAULT_IMAGE_POS = '50% 25%';
 const IMAGE_POS_RE = /^(100|\d{1,2})% (100|\d{1,2})%$/;
 
-// customUrl: link ảnh chủ phòng gắn cho nhân vật (nếu có), ưu tiên hơn ảnh Commons
+// customUrl: link ảnh chủ phòng gắn cho nhân vật (nếu có), ưu tiên nhất; sau đó đến kho ảnh chung,
+// cuối cùng là ảnh có sẵn trong images.js
 function getCharacterImage(name, customUrl) {
   if (!isRevealedCharacter(name)) return null;
   const custom = sanitizeImageUrl(customUrl);
   if (custom && !failedImageUrls.has(custom)) {
     return { src: custom, custom: true, host: imageHostName(custom), pos: DEFAULT_IMAGE_POS };
   }
+  const builtin = builtinCharacterImage(name);
+  const key = normalizeCharKey(name);
+  if (sharedImages.has(key)) {
+    const link = sharedImages.get(key);
+    if (!link) return null; // kho chung cố ý để trống: không hiện ảnh
+    // Vẫn là ảnh có sẵn: giữ tác giả, giấy phép và tâm khung
+    if (builtin && builtin.src === link) return builtin;
+    if (!failedImageUrls.has(link)) return { src: link, shared: true, host: imageHostName(link), pos: DEFAULT_IMAGE_POS };
+    // Link trong kho chung không mở được: dùng ảnh có sẵn
+  }
+  return builtin;
+}
+
+// Ảnh có sẵn trong images.js (Wikimedia Commons, kèm tác giả và giấy phép)
+function builtinCharacterImage(name) {
   if (!characterImageIndex) {
     characterImageIndex = new Map();
     const table = window.CHARACTER_IMAGES || {};
@@ -665,6 +695,184 @@ function getCharacterImage(name, customUrl) {
     page: imageFilePage(entry[0]),
     pos: typeof entry[3] === 'string' && IMAGE_POS_RE.test(entry[3]) ? entry[3] : DEFAULT_IMAGE_POS
   };
+}
+
+// ==========================================
+// KHO ẢNH CHUNG (Google Sheet, link trong config.js)
+// Mỗi lần mở trang, game đọc tab đầu của Sheet: cột "Tên nhân vật" và "Link ảnh".
+// Bản đọc được lưu lại trong máy để lần sau hiện ngay, và vẫn dùng được khi không tải được Sheet.
+// ==========================================
+const STORAGE_KEY_SHARED_IMAGES = 'whoami_shared_image_sheet_v1';
+const SHARED_SHEET_TIMEOUT_MS = 15000;
+let sharedImages = new Map(); // tên đã chuẩn hoá -> link ảnh ('' = cố ý để trống)
+let sharedImageStatus = { state: 'off' }; // off | loading | ok | error
+
+// Link chia sẻ Google Sheet -> link tải tab đầu dưới dạng CSV (bỏ qua #gid để luôn đọc tab đầu)
+function sharedSheetCsvUrl(link) {
+  const m = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([\w-]{20,})(?:[/?#]|$)/.exec(String(link || '').trim());
+  return m ? `https://docs.google.com/spreadsheets/d/${m[1]}/gviz/tq?tqx=out:csv&headers=1` : null;
+}
+
+// Tiêu đề cột không dấu, chữ thường: "Link ảnh" -> "link anh"
+function sheetHeaderKey(text) {
+  return String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'd')
+    .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+// CSV của Sheet -> { map, bad } (bad = số link không hợp lệ, bị bỏ qua); null nếu thiếu cột
+function parseSharedImageSheet(text) {
+  const grid = parseCSV(String(text || ''));
+  if (!grid.length) return null;
+  const headers = grid[0].map(sheetHeaderKey);
+  const nameCol = headers.findIndex(h => h === 'ten nhan vat' || h === 'ten');
+  const linkCol = headers.findIndex(h => /\b(link|url)\b/.test(h));
+  if (nameCol < 0 || linkCol < 0) return null;
+  const map = new Map();
+  let bad = 0;
+  for (let r = 1; r < grid.length; r++) {
+    const name = (grid[r][nameCol] || '').trim();
+    if (!name) continue;
+    const key = normalizeCharKey(name);
+    const raw = (grid[r][linkCol] || '').trim();
+    if (!raw) {
+      if (!map.has(key)) map.set(key, '');
+      continue;
+    }
+    const url = sanitizeImageUrl(raw, SHARED_IMAGE_MAX_LENGTH);
+    if (url) map.set(key, url);
+    else bad++;
+  }
+  return { map, bad };
+}
+
+function sharedImageLinkCount(map) {
+  let n = 0;
+  map.forEach(url => { if (url) n++; });
+  return n;
+}
+
+// Thay bảng ảnh của kho chung; trả về true nếu có thay đổi
+function setSharedImages(map) {
+  const changed = JSON.stringify([...sharedImages]) !== JSON.stringify([...map]);
+  sharedImages = map;
+  return changed;
+}
+
+function readSharedImageCache(csvUrl) {
+  try {
+    const cached = JSON.parse(localStorage.getItem(STORAGE_KEY_SHARED_IMAGES) || 'null');
+    if (!cached || cached.src !== csvUrl || !Array.isArray(cached.entries)) return null;
+    const map = new Map();
+    cached.entries.forEach(item => {
+      if (!Array.isArray(item) || typeof item[0] !== 'string' || typeof item[1] !== 'string') return;
+      if (item[1] === '') map.set(item[0], '');
+      else {
+        const url = sanitizeImageUrl(item[1], SHARED_IMAGE_MAX_LENGTH);
+        if (url) map.set(item[0], url);
+      }
+    });
+    return { map, at: Number(cached.at) || 0, bad: Number(cached.bad) || 0 };
+  } catch (e) {
+    return null;
+  }
+}
+
+function formatSharedImageTime(at) {
+  if (!at) return '';
+  const d = new Date(at);
+  const time = d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${time} ngày ${d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}`;
+}
+
+// Dòng trạng thái kho ảnh chung: dưới "Kho nhân vật" của chủ phòng và trong bảng Nguồn ảnh
+function sharedImageStatusText() {
+  const s = sharedImageStatus;
+  if (s.state === 'off') return '';
+  if (s.state === 'loading') return 'Kho ảnh chung: đang tải Google Sheet...';
+  const bad = s.bad ? `, bỏ qua ${s.bad} link không hợp lệ` : '';
+  if (s.state === 'ok') return `Kho ảnh chung: ${s.count} ảnh từ Google Sheet (cập nhật ${formatSharedImageTime(s.at)}${bad})`;
+  const fallback = s.cachedAt
+    ? `đang dùng bản lưu lúc ${formatSharedImageTime(s.cachedAt)} (${s.count} ảnh)`
+    : 'đang dùng ảnh có sẵn';
+  return `Kho ảnh chung: ${s.error || 'không tải được Google Sheet'}, ${fallback}`;
+}
+
+function renderSharedImageStatus() {
+  const text = sharedImageStatusText();
+  const warn = sharedImageStatus.state === 'error';
+  ['shared-images-badge', 'shared-images-status'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle('hidden', !text);
+    el.classList.toggle('text-amber-400', warn);
+    el.classList.toggle('text-slate-500', !warn);
+  });
+}
+
+// Vẽ lại màn chơi (và bảng Nguồn ảnh nếu đang mở) khi kho ảnh chung đổi
+function refreshCharacterImages() {
+  if (isHost && serverState) renderHostView();
+  else if (!isHost && clientLastPublicState) renderClientView();
+  const modal = document.getElementById('modal-image-credits');
+  if (modal && !modal.classList.contains('hidden')) openImageCredits();
+}
+
+async function loadSharedImageSheet() {
+  const link = typeof window.SHARED_IMAGE_SHEET_URL === 'string' ? window.SHARED_IMAGE_SHEET_URL.trim() : '';
+  if (!link) {
+    sharedImageStatus = { state: 'off' };
+    renderSharedImageStatus();
+    return;
+  }
+  const csvUrl = sharedSheetCsvUrl(link);
+  if (!csvUrl) {
+    sharedImageStatus = { state: 'error', error: 'link Google Sheet trong config.js không đúng dạng', count: 0 };
+    renderSharedImageStatus();
+    return;
+  }
+
+  // Bản đã lưu: hiện ngay, không chờ mạng
+  const cached = readSharedImageCache(csvUrl);
+  if (cached && setSharedImages(cached.map)) refreshCharacterImages();
+  sharedImageStatus = { state: 'loading' };
+  renderSharedImageStatus();
+
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), SHARED_SHEET_TIMEOUT_MS) : null;
+  try {
+    let res;
+    try {
+      res = await fetch(csvUrl, { cache: 'no-store', credentials: 'omit', signal: ctrl ? ctrl.signal : undefined });
+    } catch (e) {
+      throw new Error('không tải được Google Sheet (Sheet chưa bật chia sẻ công khai, hoặc mất mạng)');
+    }
+    if (!res.ok) throw new Error(`không tải được Google Sheet (lỗi ${res.status})`);
+    if (!/csv/i.test(res.headers.get('content-type') || '')) {
+      throw new Error('Google Sheet chưa bật chia sẻ "Bất kỳ ai có đường liên kết"');
+    }
+    const parsed = parseSharedImageSheet(await res.text());
+    if (!parsed) throw new Error('tab đầu của Sheet thiếu cột "Tên nhân vật" hoặc "Link ảnh"');
+    const at = Date.now();
+    try {
+      localStorage.setItem(STORAGE_KEY_SHARED_IMAGES, JSON.stringify({ src: csvUrl, at, bad: parsed.bad, entries: [...parsed.map] }));
+    } catch (e) { /* bộ nhớ trình duyệt đầy: vẫn dùng được trong lần mở này */ }
+    const changed = setSharedImages(parsed.map);
+    sharedImageStatus = { state: 'ok', count: sharedImageLinkCount(parsed.map), bad: parsed.bad, at };
+    renderSharedImageStatus();
+    if (changed) refreshCharacterImages();
+  } catch (err) {
+    console.warn('Kho ảnh chung:', err && err.message);
+    sharedImageStatus = {
+      state: 'error',
+      error: err && err.message,
+      count: cached ? sharedImageLinkCount(cached.map) : 0,
+      cachedAt: cached ? cached.at : 0
+    };
+    renderSharedImageStatus();
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 // Chữ cái đầu của tên (bỏ phần ngữ cảnh trong ngoặc): hiện thay ảnh khi nhân vật không có ảnh.
@@ -698,7 +906,9 @@ function characterAvatarHtml(value, sizeClass, shown, customUrl) {
 
   const img = getCharacterImage(value, customUrl);
   if (img && shown) shown.set(value, img);
-  const credit = img && (img.custom ? `Ảnh do chủ phòng thêm · ${img.host}` : `Ảnh: ${img.author} · ${img.license} · Wikimedia Commons`);
+  const credit = img && (img.custom ? `Ảnh do chủ phòng thêm · ${img.host}`
+    : img.shared ? `Ảnh trong kho ảnh chung · ${img.host}`
+    : `Ảnh: ${img.author} · ${img.license} · Wikimedia Commons`);
   const imgHtml = img ? `<img src="${escapeHtml(img.src)}" alt="" title="${escapeHtml(credit)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="absolute inset-0 w-full h-full object-cover" style="object-position:${escapeHtml(img.pos)}" onerror="handleCharacterImageError(this)">` : '';
 
   return `<span class="relative ${sizeClass} rounded-xl overflow-hidden bg-slate-800/80 border border-slate-700/70 flex items-center justify-center flex-shrink-0 select-none" aria-hidden="true">${fallback}${imgHtml}</span>`;
@@ -716,16 +926,16 @@ function openImageCredits() {
   const list = document.getElementById('image-credits-list');
   if (!modal || !list) return;
   const rows = shownImageEntries.map(([name, shownImg]) => {
-    // Ảnh có thể đã lỗi sau khi bảng được dựng: lấy lại (ảnh lỗi bị bỏ, ảnh tự thêm lỗi thì về ảnh Commons)
+    // Ảnh có thể đã lỗi sau khi bảng được dựng: lấy lại (ảnh lỗi bị bỏ, ảnh tự thêm lỗi thì về ảnh kế tiếp)
     const img = getCharacterImage(name, shownImg.custom ? shownImg.src : null);
     if (!img) return '';
-    if (img.custom) {
+    if (img.custom || img.shared) {
       return `
       <div class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/80 border border-slate-800">
         <img src="${escapeHtml(img.src)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" style="object-position:${escapeHtml(img.pos)}">
         <span class="overflow-hidden text-left">
           <b class="block text-xs text-slate-100 truncate">${escapeHtml(name)}</b>
-          <span class="block text-[11px] text-slate-400 truncate">Ảnh do chủ phòng thêm · ${escapeHtml(img.host)}</span>
+          <span class="block text-[11px] text-slate-400 truncate">${img.custom ? 'Ảnh do chủ phòng thêm' : 'Ảnh trong kho ảnh chung'} · ${escapeHtml(img.host)}</span>
         </span>
       </div>`;
     }
@@ -740,6 +950,7 @@ function openImageCredits() {
       </a>`;
   }).join('');
   list.innerHTML = rows || '<p class="text-xs text-slate-500 italic">Chưa có ảnh nào đang hiển thị.</p>';
+  renderSharedImageStatus();
   modal.classList.remove('hidden');
 }
 
@@ -3472,6 +3683,7 @@ function renderGameState(data) {
 // ==========================================
 document.addEventListener('DOMContentLoaded', () => {
   loadCharacterPool();
+  loadSharedImageSheet();
   initNotepad();
   renderQuestionAssistant();
 
