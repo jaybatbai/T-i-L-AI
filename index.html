@@ -196,6 +196,7 @@
         <span id="badge-current-theme" class="px-3 py-1 bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-bold rounded-xl max-w-[160px] truncate">
           Sao Việt
         </span>
+        <span id="badge-lobby-difficulty" class="px-3 py-1 bg-sky-500/10 border border-sky-500/25 text-sky-300 text-xs font-bold rounded-xl hidden"></span>
         <span id="badge-lobby-timer" class="px-3 py-1 bg-amber-500/10 border border-amber-500/25 text-amber-300 text-xs font-bold rounded-xl">
           ⏱️ 45s
         </span>
@@ -221,12 +222,13 @@
     <div id="host-settings" class="bg-slate-950/60 p-4 rounded-2xl border border-slate-800 space-y-3.5 hidden">
       
       <!-- Kho nhân vật -->
-      <div class="flex items-center justify-between">
-        <div>
+      <div class="flex items-center justify-between gap-3">
+        <div class="min-w-0">
           <span class="text-xs font-black uppercase tracking-wider text-slate-200 block">Kho nhân vật</span>
           <span class="text-[11px] text-slate-400">Đang có <b id="lobby-char-count" class="text-amber-400 font-extrabold">0</b> tên sẵn sàng</span>
+          <span id="shared-images-badge" class="hidden block text-[10px] text-slate-500 leading-snug mt-0.5"></span>
         </div>
-        <button id="btn-open-char-modal" class="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition active:scale-95 shadow-md shadow-amber-500/20">
+        <button id="btn-open-char-modal" class="flex-shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition active:scale-95 shadow-md shadow-amber-500/20">
           Đổi chủ đề
         </button>
       </div>
@@ -536,18 +538,19 @@
       <div class="flex items-center justify-between pb-2.5 border-b border-slate-800 mb-3">
         <div>
           <h3 class="text-xs sm:text-sm font-black text-indigo-400 uppercase tracking-wider">📷 Nguồn ảnh nhân vật</h3>
-          <p class="text-[10px] text-slate-400">Ảnh tự do trên Wikimedia Commons: bấm để xem tác giả, giấy phép và ảnh gốc.</p>
+          <p class="text-[10px] text-slate-400">Bấm vào ảnh Wikimedia Commons để xem tác giả, giấy phép và ảnh gốc.</p>
         </div>
         <button id="btn-close-image-credits" class="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-slate-200 transition text-xs">✕</button>
       </div>
       <div id="image-credits-list" class="flex-grow overflow-y-auto space-y-1.5 pr-1 custom-scrollbar"></div>
-      <p class="pt-2.5 mt-2.5 border-t border-slate-800 text-[10px] text-slate-500">Nhân vật có bản quyền (anime, hoạt hình, game...) không có ảnh tự do nên hiện biểu tượng của gói, trừ khi chủ phòng tự gắn link ảnh trong Kho nhân vật.</p>
+      <p class="pt-2.5 mt-2.5 border-t border-slate-800 text-[10px] text-slate-500">Nhân vật chưa có ảnh thì hiện chữ cái đầu của tên. Chủ phòng có thể tự gắn link ảnh cho bất kỳ nhân vật nào bằng nút 🖼 trong Kho nhân vật (Đổi chủ đề).</p>
+      <p id="shared-images-status" class="hidden pt-1.5 text-[10px] text-slate-500"></p>
     </div>
   </div>
 
   <!-- MODAL QUẢN LÝ KHO NHÂN VẬT -->
   <div id="modal-char-manager" class="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-4 hidden">
-    <div class="w-full max-w-2xl bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-6 shadow-2xl flex flex-col max-h-[90vh]">
+    <div class="w-full max-w-2xl bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-6 shadow-2xl flex flex-col max-h-[90vh] overflow-y-auto overscroll-contain custom-scrollbar">
       
       <div class="flex justify-between items-center pb-2.5 border-b border-slate-800 mb-3">
         <div>
@@ -560,6 +563,14 @@
       </div>
 
       <div class="bg-slate-950/90 p-3 rounded-2xl border border-amber-500/30 mb-3">
+        <div id="modal-difficulty-section" class="mb-3">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-black uppercase tracking-wider text-amber-400">Mức độ</span>
+            <span class="text-[10px] text-slate-500">Chọn một hay nhiều mức</span>
+          </div>
+          <div id="modal-difficulty-buttons" class="grid grid-cols-3 gap-1.5"></div>
+          <p id="modal-difficulty-hint" class="text-[10px] text-slate-500 leading-snug mt-1.5 px-0.5"></p>
+        </div>
         <div class="flex items-center justify-between mb-2">
           <span class="text-xs font-black uppercase tracking-wider text-amber-400">Chọn gói chủ đề</span>
           <div class="flex items-center gap-2 text-[10px]">
@@ -609,9 +620,9 @@
         </div>
       </div>
 
-      <div id="modal-char-tags" class="flex-grow overflow-y-auto p-2.5 bg-slate-950 border border-slate-800 rounded-2xl flex flex-wrap gap-1 content-start custom-scrollbar min-h-[120px]"></div>
+      <div id="modal-char-tags" class="flex-grow overflow-y-auto p-2.5 bg-slate-950 border border-slate-800 rounded-2xl flex flex-wrap gap-1 content-start custom-scrollbar min-h-[180px]"></div>
 
-      <div class="pt-2.5 mt-2.5 border-t border-slate-800 flex justify-end">
+      <div class="sticky -bottom-4 sm:-bottom-6 bg-slate-900 pt-2.5 pb-4 sm:pb-6 mt-2.5 -mb-4 sm:-mb-6 border-t border-slate-800 flex justify-end">
         <button id="btn-save-char-modal" class="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-5 py-2 rounded-xl text-xs sm:text-sm transition shadow-lg shadow-emerald-600/20">
           Xong & Áp dụng
         </button>
@@ -622,6 +633,7 @@
   <!-- NHÚNG CÁC MODULE SCRIPT -->
   <script src="data.js"></script>
   <script src="images.js"></script>
+  <script src="config.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
