@@ -600,6 +600,7 @@ const OVERRIDES = {
   'Giáo Sư X': { file: 'SDCC13 - Professor X.jpg' },
   'Green Lantern': { file: 'Green Lantern Deadpool Cosplay Fan Expo Canada 2012.jpg', pos: '10% 50%' },
   'Ant-Man': { file: 'Ant-Man cosplay.jpg' },
+  'Siêu Nhân Gao': { file: 'Noboru Kaneko with a GaoRed cosplayer.jpg' },
   // Phim
   'Hermione Granger': { file: 'Hermione Granger Warner Bros Tour London.jpg' },
   'Chúa Tể Voldemort': { file: 'Lord Voldemort\'s Figure.jpg' },
@@ -620,6 +621,9 @@ const OVERRIDES = {
   'Neo (Ma Trận)': { file: 'Neo and Agents Smith (cropped).jpg' },
   'Walter White (Tập Làm Người Xấu)': { file: 'Walter White cosplayer (12165080846).jpg' },
   'Giáo Sư Snape': { file: 'DragonCon 2011 - Snape Cosplayer.jpg' },
+  'Legolas': { file: 'C2E2 2014 - Legolas (14292391503).jpg' },
+  'Chucky (Ma Búp Bê)': { file: 'Cosplay of Chucky from Child\'s Play at Japan Expo 2019 (48433533602).jpg' },
+  'Sadako (Vòng Tròn Định Mệnh)': { file: 'MCM 2013 - Sadako (8979366392).jpg' },
   // Lịch sử Việt Nam
   'Lê Thánh Tông': { file: 'Lê Thánh Tông.jpg' },
   'Trần Nhân Tông': { file: 'Trần Nhân Tông.jpg' },
