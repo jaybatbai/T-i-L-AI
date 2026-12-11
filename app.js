@@ -847,10 +847,11 @@ async function loadSharedImageSheet() {
     } catch (e) {
       throw new Error('không tải được Google Sheet (Sheet chưa bật chia sẻ công khai, hoặc mất mạng)');
     }
-    if (!res.ok) throw new Error(`không tải được Google Sheet (lỗi ${res.status})`);
-    if (!/csv/i.test(res.headers.get('content-type') || '')) {
+    // Sheet chưa chia sẻ công khai: Google trả 401/403 kèm trang đăng nhập
+    if (res.status === 401 || res.status === 403 || (res.ok && !/csv/i.test(res.headers.get('content-type') || ''))) {
       throw new Error('Google Sheet chưa bật chia sẻ "Bất kỳ ai có đường liên kết"');
     }
+    if (!res.ok) throw new Error(`không tải được Google Sheet (lỗi ${res.status})`);
     const parsed = parseSharedImageSheet(await res.text());
     if (!parsed) throw new Error('tab đầu của Sheet thiếu cột "Tên nhân vật" hoặc "Link ảnh"');
     const at = Date.now();
