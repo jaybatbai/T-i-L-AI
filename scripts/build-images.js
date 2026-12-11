@@ -339,8 +339,6 @@ const OVERRIDES = {
   'Chuồn Chuồn': { file: 'Ruddy darter dragonfly (Sympetrum sanguineum) adult male head.jpg' },
 
   // Ảnh tự tìm bị sai (bài trùng tên: rượu gin, ngôi sao, hòn đảo...) hoặc không phải hình nhân vật
-  'Quái Vật (Người Đẹp Và Quái Vật)': null,
-  'Công Chúa Jasmine (Aladdin)': null,
   'Giáo Sư (Phi Vụ Triệu Đô)': null,
   'Đông Phương Bất Bại': null,
   'Thủy Tinh': null,
@@ -427,6 +425,10 @@ const OVERRIDES = {
   'Jinx (LMHT)': { file: 'Jinx Cosplay - 54468947607.jpg' },
   'Zed (LMHT)': { file: 'League of Legends Cosplay at Dreamhack - 27413044820.jpg' },
   'Garen (LMHT)': { file: 'New York Comic Con 2015 - Garen (22106182355).jpg' },
+  'Mario': { file: 'Cosplay of Mario at Florida Supercon 2013 (9367432306).jpg' },
+  'Luigi': { file: 'PAX 07 - Luigi cosplay (1261682725).jpg' },
+  'Link (Zelda)': { file: 'Japan Expo 2024 - Cosplay of Link of Princess Mipha 2.jpg', pos: '0% 50%' },
+  'Thresh (LMHT)': { file: 'Japan Expo 2017 (35030576483).jpg', pos: '100% 50%' },
   // Hoạt hình
   'Minnie Mouse': { file: 'Minnie Mouse (Steamboat Willie).png' },
   'Bambi': { file: 'Bambi 1942 trailer- 00 min 29 s.png' },
@@ -476,6 +478,16 @@ const OVERRIDES = {
   'Hiccup (Bí Kíp Luyện Rồng)': { file: 'Pyrkon 2019 Cosplay Czkawka Hiccup.jpg' },
   'Pororo': { file: 'K Travel Bus 09 (25414256793).jpg', pos: '0% 50%' },
   'Joy - Vui Vẻ (Những Mảnh Ghép Cảm Xúc)': { file: 'DisneylandSept-20 (30268791847).jpg' },
+  'Donald Duck': { file: 'Donald & Daisy Duck, Disney Halloween Festival (2026), Disneyland Paris.jpg', pos: '0% 50%' },
+  'Ariel (Nàng Tiên Cá)': { file: 'Cosplay of The Little Mermaid in Wondercon 2016.jpg' },
+  'Elsa (Nữ Hoàng Băng Giá)': { file: 'Frozen cosplay, Elsa walking in the city.jpg' },
+  'Pluto': { file: 'Rover (Pluto), The Picnic 1930.jpg' },
+  'Belle (Người Đẹp Và Quái Vật)': { file: 'Cosplay of Belle from Beauty and the Beast at FanimeCon 2023 (53055820329).jpg' },
+  'Quái Vật (Người Đẹp Và Quái Vật)': { file: 'Supanova Day 2 - Beauty and Beast.jpg' },
+  'Hercules': { file: 'Cosplay of Hercules at Made in Asia 2022 (52164613218).jpg' },
+  'Công Chúa Fiona (Shrek)': { file: 'Fiona2009MarchaDF.JPG' },
+  'Chim Cánh Cụt Skipper (Madagascar)': { file: 'Madagascar penguins (6952709943).jpg' },
+  'Công Chúa Jasmine (Aladdin)': { file: 'FanimeCon 2016 644 (27307145952).jpg', pos: '100% 50%' },
   // Anime
   'Son Goku': { file: 'CPBR2015 - 02 (cropped).jpg' },
   'Bulma (Dragon Ball)': { file: 'Phoenix Comicon 2012 - Bulma cosplay.jpg' },
@@ -549,6 +561,8 @@ const OVERRIDES = {
   'Deku (Học Viện Anh Hùng)': { file: 'Japan Expo 2024 - Deku Cosplayer.jpg' },
   'Edward Elric (Cang Giả Kim Thuật Sư)': { file: 'FBJVM 2010 - 10 30 - Cosplay 1.jpg' },
   'Kirito (Sword Art Online)': { file: 'Kirito cosplayer at NTUSC 4F 20210201.jpg' },
+  'Frieza (Dragon Ball)': { file: 'Made In Asia 2022 - Frieza Cosplayer.jpg' },
+  'Portgas D. Ace (One Piece)': { file: 'Polymanga 2024 - Swiss Ace Cosplay League.jpg' },
   // Siêu anh hùng
   'Iron Man': { file: 'Iron Man transparent background.png' },
   'Hulk': { file: 'Denis Bourez - Madame Tussauds, London (8747024027).jpg' },
@@ -585,6 +599,7 @@ const OVERRIDES = {
   'Star-Lord': { file: 'Made in Asia 2018 - Star-Lord cosplay (28101541658).jpg' },
   'Giáo Sư X': { file: 'SDCC13 - Professor X.jpg' },
   'Green Lantern': { file: 'Green Lantern Deadpool Cosplay Fan Expo Canada 2012.jpg', pos: '10% 50%' },
+  'Ant-Man': { file: 'Ant-Man cosplay.jpg' },
   // Phim
   'Hermione Granger': { file: 'Hermione Granger Warner Bros Tour London.jpg' },
   'Chúa Tể Voldemort': { file: 'Lord Voldemort\'s Figure.jpg' },
@@ -604,6 +619,7 @@ const OVERRIDES = {
   'Frodo (Chúa Tể Những Chiếc Nhẫn)': { file: 'WonderCon 2012 - Frodo from Lord of the Rings (7019140075).jpg' },
   'Neo (Ma Trận)': { file: 'Neo and Agents Smith (cropped).jpg' },
   'Walter White (Tập Làm Người Xấu)': { file: 'Walter White cosplayer (12165080846).jpg' },
+  'Giáo Sư Snape': { file: 'DragonCon 2011 - Snape Cosplayer.jpg' },
   // Lịch sử Việt Nam
   'Lê Thánh Tông': { file: 'Lê Thánh Tông.jpg' },
   'Trần Nhân Tông': { file: 'Trần Nhân Tông.jpg' },
